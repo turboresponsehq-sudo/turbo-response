@@ -1,4 +1,5 @@
 import { Router, type RequestHandler } from "express";
+import { extractNetworkContact } from "./networkCapture";
 import jwt from "jsonwebtoken";
 import { sql } from "drizzle-orm";
 import { getDb } from "../../db";
@@ -366,6 +367,17 @@ creatorRouter.get("/creator/admin/network/:contactId", requireCreatorAdmin, asyn
   } catch (error) {
     console.error("[ZAKHY Network] Contact load failed", error);
     return res.status(503).json({ error: "Unable to load contact" });
+  }
+});
+
+creatorRouter.post("/creator/admin/network/capture", requireCreatorAdmin, async (req: any, res) => {
+  if (!allowIntakeAttempt("network-capture:" + req.creatorAdmin.id)) return res.status(429).json({ error: "Too many capture requests. Try again later." });
+  if (process.env.NETWORK_CAPTURE_ENABLED !== "true" || !process.env.OPENAI_API_KEY) return res.status(503).json({ error: "Screenshot capture is not configured." });
+  try {
+    const contact = await extractNetworkContact(req.body?.image);
+    return res.json({ success: true, contact });
+  } catch {
+    return res.status(400).json({ error: "Could not read this image. Choose a clear JPEG, PNG or WebP under 1.5 MB, or use manual entry." });
   }
 });
 
