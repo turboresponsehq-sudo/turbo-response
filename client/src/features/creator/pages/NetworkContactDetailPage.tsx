@@ -8,6 +8,27 @@ type Category={id:number;name:string;slug:string};
 type Social={platform:string;url:string;handle?:string};
 type Contact={id:number;full_name:string;phone:string;email:string|null;where_met:string;profession:string;company:string|null;notes:string|null;photo_url:string|null;social_links:Social[];is_favorite:boolean;is_priority:boolean;follow_up_at:string|null;follow_up_done:boolean;categories:Category[]};
 
+function localDateTime(value:string|null){
+  if(!value) return "";
+  const d=new Date(value);
+  if(Number.isNaN(d.getTime())) return "";
+  return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);
+}
+
+function exportVCard(c:Contact){
+  const escape=(value:string|null|undefined)=>String(value||"").replace(/\\/g,"\\\\").replace(/\r?\n/g,"\\n").replace(/[,;]/g,m=>"\\"+m);
+  const lines=["BEGIN:VCARD","VERSION:3.0","FN:"+escape(c.full_name),"N:"+escape(c.full_name)+";;;;","TEL;TYPE=CELL:"+escape(c.phone)];
+  if(c.email)lines.push("EMAIL;TYPE=INTERNET:"+escape(c.email));
+  if(c.company)lines.push("ORG:"+escape(c.company));
+  if(c.profession)lines.push("TITLE:"+escape(c.profession));
+  const note=[c.notes,c.where_met?"Where we met: "+c.where_met:""].filter(Boolean).join("\n");
+  if(note)lines.push("NOTE:"+escape(note));
+  for(const link of c.social_links||[]){if(/^https?:\/\//i.test(link.url))lines.push("URL:"+escape(link.url));}
+  lines.push("END:VCARD");
+  const url=URL.createObjectURL(new Blob([lines.join("\r\n")+"\r\n"],{type:"text/vcard;charset=utf-8"}));
+  const a=document.createElement("a");a.href=url;a.download=(c.full_name.replace(/[^a-z0-9_-]+/gi,"_")||"contact")+".vcf";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+
 export default function NetworkContactDetailPage({params}:{params:{id:string}}){
   const [,setLocation]=useLocation();
   const [contact,setContact]=useState<Contact|null>(null);
@@ -29,7 +50,7 @@ export default function NetworkContactDetailPage({params}:{params:{id:string}}){
       fullName:rb.contact.full_name||"",phone:rb.contact.phone||"",email:rb.contact.email||"",whereMet:rb.contact.where_met||"",
       profession:rb.contact.profession||"",company:rb.contact.company||"",notes:rb.contact.notes||"",photoUrl:rb.contact.photo_url||"",
       isFavorite:rb.contact.is_favorite===true,isPriority:rb.contact.is_priority===true,followUpDone:rb.contact.follow_up_done===true,
-      followUpAt:rb.contact.follow_up_at?new Date(rb.contact.follow_up_at).toISOString().slice(0,16):"",
+      followUpAt:localDateTime(rb.contact.follow_up_at),
       categoryIds:(rb.contact.categories||[]).map((x:Category)=>Number(x.id)),
       socialText:(rb.contact.social_links||[]).map((s:Social)=>s.url).join("\n")
     });
@@ -60,6 +81,7 @@ export default function NetworkContactDetailPage({params}:{params:{id:string}}){
       <div className="network-profile-actions">
         <a href={"tel:"+contact.phone}><Phone/>Call</a><a href={"sms:"+contact.phone}><MessageCircle/>Text</a>{contact.email&&<a href={"mailto:"+contact.email}><Mail/>Email</a>}
       </div>
+      <button type="button" className="network-edit-button" onClick={()=>exportVCard(contact)}>Export to phone / Google Contacts (.vcf)</button>
       {!edit?<>
         <div className="network-info-card">
           <div><span>PHONE</span><strong>{contact.phone}</strong></div>
