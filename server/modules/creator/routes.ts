@@ -1,5 +1,6 @@
 import { Router, type RequestHandler } from "express";
 import { extractNetworkContact } from "./networkCapture";
+import { googleNetworkSyncEnabled, syncNetworkContactToGoogle } from "./networkGoogleSync";
 import jwt from "jsonwebtoken";
 import { sql } from "drizzle-orm";
 import { getDb } from "../../db";
@@ -436,10 +437,34 @@ creatorRouter.post("/creator/admin/network", requireCreatorAdmin, async (req: an
     const contactId = Number(inserted?.id);
     if (!contactId) throw new Error("Contact insert failed");
     await setNetworkCategories(db, contactId, categoryIds);
-    return res.status(201).json({ success: true, contactId, contact: { ...inserted, categories: [] } });
+    let googleSync = "disabled";
+    if (googleNetworkSyncEnabled()) {
+      try { googleSync = (await syncNetworkContactToGoogle(inserted)).status; }
+      catch { googleSync = "unconfirmed"; }
+    }
+    return res.status(201).json({ success: true, contactId, contact: { ...inserted, categories: [] }, googleSync });
   } catch (error) {
     console.error("[ZAKHY Network] Create failed", error);
     return res.status(503).json({ error: "Unable to save network contact" });
+  }
+});
+
+creatorRouter.post("/creator/admin/network/:contactId/google-sync", requireCreatorAdmin, async (req: any, res) => {
+  const id = Number(req.params.contactId);
+  if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ error: "Invalid contact" });
+  if (!googleNetworkSyncEnabled()) return res.status(503).json({ error: "Google Contacts write authorization is not configured." });
+  if (!allowIntakeAttempt("network-google:" + req.creatorAdmin.id)) return res.status(429).json({ error: "Too many sync requests. Try again later." });
+  try {
+    await ensureNetworkStorage();
+    const db = await getDb();
+    if (!db) return res.status(503).json({ error: "Network storage unavailable" });
+    const result = await db.execute(sql`SELECT full_name, phone, email, profession, company FROM zakhy_network_contacts WHERE id = ${id}`);
+    const contact = networkRows(result)[0];
+    if (!contact) return res.status(404).json({ error: "Contact not found" });
+    const sync = await syncNetworkContactToGoogle(contact);
+    return res.json({ success: true, ...sync });
+  } catch {
+    return res.status(502).json({ error: "Google sync could not be confirmed. Check Google Contacts before retrying." });
   }
 });
 
