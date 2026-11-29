@@ -10,6 +10,7 @@ export default function AddNetworkContactPage() {
   const [, setLocation] = useLocation();
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [syncNotice,setSyncNotice]=useState("");
   const [error, setError] = useState("");
   const [captureText,setCaptureText]=useState("");
   const [imageBusy,setImageBusy]=useState(false);
@@ -85,6 +86,7 @@ export default function AddNetworkContactPage() {
     event.preventDefault();
     setSaving(true);
     setSaved(false);
+    setSyncNotice("");
     setError(""); setDuplicateId(null);
     try {
       const response = await fetch("/api/creator/admin/network", {
@@ -101,6 +103,9 @@ export default function AddNetworkContactPage() {
       setForm({ fullName:"", phone:"", email:"", whereMet:"", profession:"", company:"", notes:"", followUpAt:"", categoryIds:[], isFavorite:false, isPriority:false, socialText:"" });
       setCaptureText(""); setCaptureNotice("");
       setSaved(true);
+      if(body.googleSync==="created")setSyncNotice("Also saved to Google Contacts.");
+      else if(body.googleSync==="already_exists")setSyncNotice("Already exists in Google Contacts; not overwritten.");
+      else if(body.googleSync==="unconfirmed")setSyncNotice("Saved to My Network. Google sync not confirmed; check Google Contacts before retrying.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to save contact.");
     } finally {
@@ -126,7 +131,7 @@ export default function AddNetworkContactPage() {
           <span>Save who they are, where you met, and when to follow up.</span>
         </div>
 
-        {saved && <div className="zcontact-success">✓ Contact saved. Ready for the next person.</div>}
+        {saved && <div className="zcontact-success">✓ Contact saved. Ready for the next person. {syncNotice}</div>}
         {error && <div className="zops-alert">{error}</div>}
 
         <form className="zcontact-form" onSubmit={submit}>
