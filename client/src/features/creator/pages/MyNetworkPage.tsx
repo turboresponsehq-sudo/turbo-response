@@ -28,6 +28,7 @@ export default function MyNetworkPage(){
   const [askText,setAskText]=useState("");
   const [askLoading,setAskLoading]=useState(false);
   const [askAnswer,setAskAnswer]=useState<NetworkAnswer|null>(null);
+  const [followBusy,setFollowBusy]=useState<number|null>(null);
 
   async function load(){
     setLoading(true); setError("");
@@ -70,11 +71,23 @@ export default function MyNetworkPage(){
     finally{setAskLoading(false);}
   }
 
+  async function completeFollowUp(id:number){
+    setFollowBusy(id);setError("");
+    try{
+      const r=await fetch("/api/creator/admin/network/"+id+"/follow-up",{method:"PATCH",headers:{"Content-Type":"application/json",...getAdminSessionAuthorizationHeader()},body:JSON.stringify({done:true})});
+      const b=await r.json();if(!r.ok)throw new Error(b.error||"Unable to complete follow-up");
+      setContacts(current=>current.map(c=>c.id===id?{...c,follow_up_done:true}:c));
+    }catch(e){setError(e instanceof Error?e.message:"Unable to complete follow-up");}
+    finally{setFollowBusy(null);}
+  }
+
+  const due=contacts.filter(c=>!c.follow_up_done&&c.follow_up_at&&new Date(c.follow_up_at).getTime()<=Date.now()).sort((a,b)=>Number(b.is_priority)-Number(a.is_priority)||new Date(a.follow_up_at!).getTime()-new Date(b.follow_up_at!).getTime());
+  const unscheduled=contacts.filter(c=>!c.follow_up_done&&!c.follow_up_at&&c.is_priority);
   const filtered=useMemo(()=>{
     const q=query.trim().toLowerCase();
     let rows=contacts.filter(c=>{
       const categoryMatch=!categoryId||c.categories?.some(cat=>Number(cat.id)===categoryId);
-      const text=[c.full_name,c.company||"",c.profession,...(c.categories||[]).map(cat=>cat.name)].join(" ").toLowerCase();
+      const text=[c.full_name,c.company||"",c.profession,c.notes||"",c.where_met||"",c.email||"",c.phone||"",...(c.categories||[]).map(cat=>cat.name)].join(" ").toLowerCase();
       return categoryMatch&&(!q||text.includes(q));
     });
     if(mode==="favorites") rows=rows.filter(c=>c.is_favorite);
@@ -105,6 +118,14 @@ export default function MyNetworkPage(){
         </div>
       </div>
 
+      <section className="network-ask-card" aria-label="Follow-up queue">
+        <div className="network-ask-head"><span><Users size={17}/></span><div><strong>Needs your attention ({due.length+unscheduled.length})</strong><small>Due follow-ups and priority contacts without a plan.</small></div></div>
+        {!due.length&&!unscheduled.length?<p>You're caught up.</p>:<div className="network-ask-results">{[...due,...unscheduled].map(c=><article key={c.id}>
+          <Link href={"/admin/zakhy/network/"+c.id}><strong>{c.full_name}</strong><span>{c.notes||c.profession}</span><small>{c.follow_up_at?"Due "+new Date(c.follow_up_at).toLocaleString():"Schedule a follow-up"}</small></Link>
+          <div><a href={"tel:"+c.phone} aria-label={"Call "+c.full_name}><Phone size={15}/></a><a href={"sms:"+c.phone} aria-label={"Text "+c.full_name}><MessageCircle size={15}/></a>{c.follow_up_at&&<button type="button" disabled={followBusy!==null} onClick={()=>completeFollowUp(c.id)}>{followBusy===c.id?"Saving…":"Done"}</button>}</div>
+        </article>)}</div>}
+      </section>
+
       <section className="network-ask-card">
         <div className="network-ask-head"><span><Sparkles size={17}/></span><div><strong>Ask My Network</strong><small>Ask questions about the people you saved.</small></div></div>
         <div className="network-ask-input">
@@ -130,7 +151,7 @@ export default function MyNetworkPage(){
         </div>}
       </section>
 
-      <div className="network-search"><Search size={18}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search name, company, profession, or category"/></div>
+      <div className="network-search"><Search size={18}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search names, skills, notes, events..."/></div>
 
       <div className="network-tabs">
         {(["all","favorites","priority","recent"] as const).map(v=><button className={mode===v?"is-active":""} onClick={()=>setMode(v)} key={v}>{v==="all"?"All":v==="favorites"?"Favorites":v==="priority"?"Priority":"Recent"}</button>)}
