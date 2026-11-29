@@ -11,10 +11,13 @@ export default function AddNetworkContactPage() {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
+  const [captureText,setCaptureText]=useState("");
+  const [captureNotice,setCaptureNotice]=useState("");
+  const [duplicateId,setDuplicateId]=useState<number|null>(null);
   const [categories,setCategories]=useState<Category[]>([]);
   const [form, setForm] = useState({
     fullName: "", phone: "", email:"", whereMet: "", profession: "", company: "", notes: "", followUpAt: "",
-    categoryIds: [] as number[], isFavorite:false, isPriority:false,
+    categoryIds: [] as number[], isFavorite:false, isPriority:false, socialText:"",
   });
 
   useEffect(()=>{
@@ -31,23 +34,57 @@ export default function AddNetworkContactPage() {
     update("phone", form.phone + value);
   }
 
+
+  function importCapture(raw:string){
+    setError(""); setCaptureNotice(""); setDuplicateId(null);
+    try{
+      let data:Record<string,unknown>;
+      if (/^BEGIN:VCARD/im.test(raw)){
+        const cards=raw.match(/BEGIN:VCARD/gi)||[];
+        if(cards.length!==1) throw new Error("Import one contact at a time.");
+        const entries:Record<string,string[]>={};
+        for(const line of raw.replace(/\r?\n[ \t]/g,"").split(/\r?\n/)){
+          const colon=line.indexOf(":"); if(colon<0) continue;
+          const key=line.slice(0,colon).split(";")[0].split(".").pop()?.toUpperCase()||"";
+          const value=line.slice(colon+1).replace(/\\[nN]/g,"\n").replace(/\\([,;\\])/g,"$1");
+          (entries[key] ||= []).push(value);
+        }
+        data={fullName:entries.FN?.[0],phone:entries.TEL?.[0]?.replace(/^tel:/i,""),email:entries.EMAIL?.[0],profession:entries.TITLE?.[0],company:entries.ORG?.[0]?.split(";")[0],notes:entries.NOTE?.[0],socialLinks:entries.URL||[]};
+      }else{
+        const parsed=JSON.parse(raw);
+        if(!parsed||Array.isArray(parsed)||typeof parsed!=="object") throw new Error("Paste one contact JSON object.");
+        data=parsed;
+      }
+      const values:Partial<typeof form>={};
+      const fields=["fullName","phone","email","whereMet","profession","company","notes"] as const;
+      for(const key of fields){const v=data[key];if(typeof v==="string"&&v.trim()) values[key]=key==="phone"?v.replace(/[^0-9+]/g,""):v.trim();}
+      if(Array.isArray(data.socialLinks)){
+        values.socialText=data.socialLinks.map(x=>typeof x==="string"?x:(x&&typeof x==="object"&&"url" in x?String(x.url):"")).filter(x=>/^https?:\/\//i.test(x)).join("\n");
+      }
+      if(!Object.keys(values).length) throw new Error("No supported contact fields found.");
+      setForm(current=>({...current,...values}));setCaptureNotice("Contact imported. Review the fields, add where you met and save.");
+    }catch(e){setError(e instanceof Error?e.message:"Could not import contact.");}
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault();
     setSaving(true);
     setSaved(false);
-    setError("");
+    setError(""); setDuplicateId(null);
     try {
       const response = await fetch("/api/creator/admin/network", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...getAdminSessionAuthorizationHeader() },
         body: JSON.stringify({
           ...form,
+          socialLinks:form.socialText.split(/\n+/).map(url=>url.trim()).filter(Boolean).map(url=>({url,platform:"",handle:""})),
           followUpAt: form.followUpAt ? new Date(form.followUpAt).toISOString() : null,
         }),
       });
       const body = await response.json();
-      if (!response.ok) throw new Error(body.error || "Unable to save contact.");
-      setForm({ fullName:"", phone:"", email:"", whereMet:"", profession:"", company:"", notes:"", followUpAt:"", categoryIds:[], isFavorite:false, isPriority:false });
+      if (!response.ok) {if(response.status===409&&body.existingContactId) setDuplicateId(Number(body.existingContactId)); throw new Error(body.error || "Unable to save contact.");}
+      setForm({ fullName:"", phone:"", email:"", whereMet:"", profession:"", company:"", notes:"", followUpAt:"", categoryIds:[], isFavorite:false, isPriority:false, socialText:"" });
+      setCaptureText(""); setCaptureNotice("");
       setSaved(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to save contact.");
@@ -78,6 +115,18 @@ export default function AddNetworkContactPage() {
         {error && <div className="zops-alert">{error}</div>}
 
         <form className="zcontact-form" onSubmit={submit}>
+          <fieldset className="zcontact-fieldset">
+            <legend>Quick capture</legend>
+            <label>Paste contact JSON from your AI assistant or vCard text
+              <textarea rows={3} value={captureText} onChange={e=>setCaptureText(e.target.value)} placeholder='{"fullName":"Name","phone":"Number","email":"Email"}'/>
+            </label>
+            <button type="button" onClick={()=>importCapture(captureText)} disabled={!captureText.trim()}>Fill contact fields</button>
+            <label>Or import one .vcf contact
+              <input type="file" accept=".vcf,text/vcard,text/x-vcard" onChange={async e=>{const file=e.target.files?.[0];if(file){if(file.size>100000){setError("Contact file is too large.");return;}try{importCapture(await file.text());}catch{setError("Could not read contact file.");}}e.target.value="";}}/>
+            </label>
+            {captureNotice&&<p role="status">{captureNotice}</p>}
+            {duplicateId&&<button type="button" onClick={()=>setLocation("/admin/zakhy/network/"+duplicateId)}>Open existing contact</button>}
+          </fieldset>
           <label>Name
             <input autoFocus required value={form.fullName} onChange={(e)=>update("fullName",e.target.value)} placeholder="Full name" />
           </label>
@@ -123,6 +172,10 @@ export default function AddNetworkContactPage() {
 
           <label>What did you talk about?
             <textarea rows={3} value={form.notes} onChange={(e)=>update("notes",e.target.value)} placeholder="Quick note so you remember them" />
+          </label>
+
+          <label>Website and social links
+            <textarea rows={3} value={form.socialText} onChange={e=>update("socialText",e.target.value)} placeholder="One URL per line" />
           </label>
 
           <label>Remind me to follow up
