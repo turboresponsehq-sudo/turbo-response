@@ -35,6 +35,8 @@ export default function NetworkContactDetailPage({params}:{params:{id:string}}){
   const [categories,setCategories]=useState<Category[]>([]);
   const [edit,setEdit]=useState(false);
   const [saving,setSaving]=useState(false);
+  const [googleBusy,setGoogleBusy]=useState(false);
+  const [googleNotice,setGoogleNotice]=useState("");
   const [error,setError]=useState("");
   const [form,setForm]=useState<any>(null);
 
@@ -57,6 +59,16 @@ export default function NetworkContactDetailPage({params}:{params:{id:string}}){
   }
   useEffect(()=>{load().catch(e=>setError(e.message));},[params.id]);
 
+  async function syncGoogle(){
+    setGoogleBusy(true);setGoogleNotice("");
+    try{
+      const r=await fetch("/api/creator/admin/network/"+params.id+"/google-sync",{method:"POST",headers:{...getAdminSessionAuthorizationHeader()}});
+      const b=await r.json();
+      if(!r.ok)throw new Error(b.error||"Google sync unavailable");
+      setGoogleNotice(b.status==="created"?"Created in Google Contacts.":"Matching Google contact found; existing record left unchanged.");
+    }catch(e){setGoogleNotice(e instanceof Error?e.message:"Google sync unavailable");}
+    finally{setGoogleBusy(false);}
+  }
   async function save(e:FormEvent){
     e.preventDefault(); setSaving(true); setError("");
     try{
@@ -82,6 +94,8 @@ export default function NetworkContactDetailPage({params}:{params:{id:string}}){
         <a href={"tel:"+contact.phone}><Phone/>Call</a><a href={"sms:"+contact.phone}><MessageCircle/>Text</a>{contact.email&&<a href={"mailto:"+contact.email}><Mail/>Email</a>}
       </div>
       <button type="button" className="network-edit-button" onClick={()=>exportVCard(contact)}>Export to phone / Google Contacts (.vcf)</button>
+      <button type="button" className="network-edit-button" disabled={googleBusy||edit} onClick={()=>void syncGoogle()}>{googleBusy?"Checking Google…":"Save to Google Contacts"}</button>
+      {googleNotice&&<p role="status">{googleNotice}</p>}
       {!edit?<>
         <div className="network-info-card">
           <div><span>PHONE</span><strong>{contact.phone}</strong></div>
