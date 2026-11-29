@@ -12,6 +12,7 @@ export default function AddNetworkContactPage() {
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
   const [captureText,setCaptureText]=useState("");
+  const [imageBusy,setImageBusy]=useState(false);
   const [captureNotice,setCaptureNotice]=useState("");
   const [duplicateId,setDuplicateId]=useState<number|null>(null);
   const [categories,setCategories]=useState<Category[]>([]);
@@ -66,6 +67,20 @@ export default function AddNetworkContactPage() {
     }catch(e){setError(e instanceof Error?e.message:"Could not import contact.");}
   }
 
+  async function captureImage(file:File){
+    if(imageBusy)return;
+    if(!["image/jpeg","image/png","image/webp"].includes(file.type)||file.size>1500000){setError("Choose a JPEG, PNG or WebP under 1.5 MB.");return;}
+    setImageBusy(true);setError("");setCaptureNotice("");
+    try{
+      const image=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(new Error("Could not read image"));reader.readAsDataURL(file);});
+      const response=await fetch("/api/creator/admin/network/capture",{method:"POST",headers:{"Content-Type":"application/json",...getAdminSessionAuthorizationHeader()},body:JSON.stringify({image})});
+      const result=await response.json();
+      if(!response.ok)throw new Error(result.error||"Unable to extract contact");
+      importCapture(JSON.stringify(result.contact));
+    }catch(e){setError(e instanceof Error?e.message:"Unable to extract contact");}
+    finally{setImageBusy(false);}
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault();
     setSaving(true);
@@ -117,6 +132,10 @@ export default function AddNetworkContactPage() {
         <form className="zcontact-form" onSubmit={submit}>
           <fieldset className="zcontact-fieldset">
             <legend>Quick capture</legend>
+            <label>Extract a business card or screenshot (sent to OpenAI for extraction; review before saving)
+              <input type="file" accept="image/jpeg,image/png,image/webp" disabled={imageBusy} onChange={e=>{const file=e.target.files?.[0];if(file)void captureImage(file);e.target.value="";}}/>
+            </label>
+            {imageBusy&&<p role="status">Reading contact…</p>}
             <label>Paste contact JSON from your AI assistant or vCard text
               <textarea rows={3} value={captureText} onChange={e=>setCaptureText(e.target.value)} placeholder='{"fullName":"Name","phone":"Number","email":"Email"}'/>
             </label>
@@ -182,7 +201,7 @@ export default function AddNetworkContactPage() {
             <input type="datetime-local" value={form.followUpAt} onChange={(e)=>update("followUpAt",e.target.value)} />
           </label>
 
-          <button className="zcontact-save" type="submit" disabled={saving}>
+          <button className="zcontact-save" type="submit" disabled={saving||imageBusy}>
             {saving ? "SAVING..." : "SAVE CONTACT"}
           </button>
         </form>
