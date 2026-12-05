@@ -4,7 +4,8 @@ import { trpc } from "@/lib/trpc";
 import "./GovernmentIntelligence.css";
 import GovernmentVoice, { type VoicePage } from "./GovernmentVoice";
 import { CivicSidebar, GovernmentCalendar, GovernmentNews, usePolicyNews } from "./GovernmentCivic";
-import { buildPlan, localDate, priorityReason, rankTasks } from "./priorityPlan";
+import { buildPlan, localDate, priorityReason, rankTasks, effectiveDueDate } from "./priorityPlan";
+import { GOVERNMENT_STEPS } from "../../../../shared/governmentManual";
 
 const categories = [
   {id:"housing",name:"Housing & help",icon:House,description:"Housing, benefits and move-in support"},
@@ -13,7 +14,12 @@ const categories = [
   {id:"accountability",name:"Government records",icon:Landmark,description:"Records, program rules and agency follow-up"},
 ] as const;
 type Category = typeof categories[number]["id"];
-type Profile = {location:string;objective:string;goals:Category[]};
+type Intake = {county?:string;housingSituation?:string;preferredAreas?:string;householdSize?:number;monthlyIncome?:string;employment?:string;education?:string;business?:string;needsBy?:string;barriers?:string};
+type Profile = {location:string;objective:string;goals:Category[];intake?:Intake};
+const intakeFields=[["county","County"],["housingSituation","Current housing situation"],["preferredAreas","Where would you like to live?"],["monthlyIncome","Monthly household income (estimate or range)"],["employment","Work situation"],["education","School or training"],["business","Business situation"],["barriers","Other things that may affect your application"]] as const;
+const applicationStatuses=[["unknown","Not confirmed"],["not_applied","Not applied"],["applied","Applied"],["waiting","Waiting for a reply"],["approved","Approved"],["denied","Denied"],["appealed","Appeal submitted"],["closed","Closed"]] as const;
+const recordStatuses=[["unknown","Not confirmed"],["not_requested","Not requested"],["requested","Requested"],["received","Received"]] as const;
+
 
 export default function GovernmentIntelligence() {
   const utils=trpc.useUtils();
@@ -39,7 +45,8 @@ export default function GovernmentIntelligence() {
   const addNote=trpc.governmentIntelligence.addNote.useMutation({onSuccess:r=>{update(r);setNote("");setMessage("Your update is saved.");},onError});
   const addTask=trpc.governmentIntelligence.addTask.useMutation({onSuccess:r=>{update(r);setTaskTitle("");setTaskDetail("");setTaskUrl("");setAdding(false);},onError});
   const setTaskPlan=trpc.governmentIntelligence.setTaskPlan.useMutation({onSuccess:r=>{update(r);setMessage("");},onError});
-  const busy=importPlan.isPending||saveProfile.isPending||toggle.isPending||addNote.isPending||addTask.isPending||setTaskPlan.isPending;
+  const saveApplication=trpc.governmentIntelligence.saveApplication.useMutation({onSuccess:r=>{update(r);setMessage("Application details saved.");},onError});
+  const busy=importPlan.isPending||saveProfile.isPending||toggle.isPending||addNote.isPending||addTask.isPending||setTaskPlan.isPending||saveApplication.isPending;
   const state=q.isSuccess && q.isFetchedAfterMount ? q.data : undefined;
   const attemptedImport=useRef(false);
   useEffect(()=>{
@@ -80,10 +87,11 @@ export default function GovernmentIntelligence() {
   const plan=buildPlan(tasks,focus,today);
   const focusLabel=categories.find(c=>c.id===focus)?.name??"Choose your goal";
   const projectTasks=tasks.filter(t=>t.category===active);
-  const selected=[...rankTasks(projectTasks,focus,today),...projectTasks.filter(t=>!t.done&&t.stage==="waiting"),...projectTasks.filter(t=>t.done)];
+  const rankedProject=rankTasks(projectTasks,focus,today);
+  const selected=[...rankedProject,...projectTasks.filter(t=>!rankedProject.some(r=>r.id===t.id))];
   const openSelected=selected.filter(t=>!t.done).length;
   const statusLabel=(t:typeof tasks[number])=>t.done?"Completed":t.stage==="waiting"?"Waiting for a reply":t.stage==="ready"?"Ready":t.stage==="in_progress"?"In progress":"Not checked yet";
-  const actionRow=(t:typeof tasks[number])=><button key={t.id} className="gi-action-row" onClick={()=>choose(t.category,t.id)}><div className="gi-next-copy"><strong>{t.title}</strong><span>{statusLabel(t)}{t.dueDate?" · Due "+t.dueDate:""}</span></div>{priorityReason(t,today)&&<span className="gi-priority">{priorityReason(t,today)}</span>}<ChevronRight className="gi-arrow" size={17}/></button>;
+  const actionRow=(t:typeof tasks[number])=><button key={t.id} className="gi-action-row" onClick={()=>choose(t.category,t.id)}><div className="gi-next-copy"><strong>{t.title}</strong><span>{statusLabel(t)}{effectiveDueDate(t)?" · Due "+effectiveDueDate(t):""}</span></div>{priorityReason(t,today)&&<span className="gi-priority">{priorityReason(t,today)}</span>}<ChevronRight className="gi-arrow" size={17}/></button>;
   const navItems=[{id:"home",label:"Home",icon:LayoutDashboard,action:()=>{setView("home");setMessage("");}},{id:"intake",label:"My goals",icon:ClipboardList,action:openIntake},{id:"context",label:"Add update",icon:MessageSquare,action:()=>{setView("context");setMessage("");}}] as const;
   const nav=()=>navItems.map(n=><button key={n.id} className="gi-nav-button" aria-current={(view===n.id||(n.id==="home"&&view==="project"))?"page":undefined} onClick={n.action} disabled={n.id!=="home"&&!state}><n.icon size={19}/>{n.label}</button>);
   return <div className="gi-root">
@@ -110,7 +118,7 @@ export default function GovernmentIntelligence() {
           {!state.workspace.imported&&state.sourceConfigured&&<div className="gi-status"><span>Load your saved assistance plan.</span><button className="gi-button" disabled={busy} onClick={()=>importPlan.mutate()}>{importPlan.isPending?"Importing…":"Import plan"}</button></div>}
           <section className={"gi-start"+(plan.first?" gi-start-priority":"")}>
             <div className="gi-start-top"><span className="gi-start-label">{plan.first?<CircleAlert size={17}/>:<ClipboardList size={15}/>} {plan.first?"YOUR TOP PRIORITY":"YOUR NEXT STEP"}</span><span className="gi-start-focus">Focus: {focusLabel}</span></div>
-            {plan.first?<><div className="gi-start-body"><div><p className="gi-start-reason">{priorityReason(plan.first,today)|| (plan.suggested?"Suggested next step":"Your next action")}</p><h3>{plan.first.title}</h3><p>{plan.suggested?"Check this opportunity before taking the next step.":"See what to do next."}</p></div><div className="gi-start-actions"><button className="gi-start-button" onClick={()=>choose(plan.first!.category,plan.first!.id)}>See details <ChevronRight size={16}/></button>{plan.suggested&&<button className="gi-start-secondary" disabled={busy} onClick={()=>{const t=plan.first!;setTaskPlan.mutate({id:t.id,version:state.version,responsibility:"client",priority:"high",stage:"queued",dueDate:t.dueDate??null});}}>Make this my top priority</button>}</div></div></>:<div className="gi-start-body"><div><h3>{tasks.length?"Nothing new to do":"Tell us your goals"}</h3><p>{plan.waiting.length?"Check the projects waiting for a response.":"Update your goals or tell us what changed."}</p></div><button className="gi-start-button" onClick={openIntake}>My goals <ChevronRight size={16}/></button></div>}
+            {plan.first?<><div className="gi-start-body"><div><p className="gi-start-reason">{plan.reason}</p><h3>{plan.first.title}</h3><p>{plan.first.application?.status==="denied"?"Check your denial letter and the appeal deadline.":plan.suggested?"Check this opportunity before taking the next step.":"See what to do next."}</p></div><div className="gi-start-actions"><button className="gi-start-button" onClick={()=>choose(plan.first!.category,plan.first!.id)}>See details <ChevronRight size={16}/></button>{plan.suggested&&<button className="gi-start-secondary" disabled={busy} onClick={()=>{const t=plan.first!;setTaskPlan.mutate({id:t.id,version:state.version,responsibility:"client",priority:"high",stage:"queued",dueDate:t.dueDate??null});}}>Make this my top priority</button>}</div></div></>:<div className="gi-start-body"><div><h3>{tasks.length?"Nothing new to do":"Tell us your goals"}</h3><p>{plan.waiting.length?"Check the projects waiting for a response.":"Update your goals or tell us what changed."}</p></div><button className="gi-start-button" onClick={openIntake}>My goals <ChevronRight size={16}/></button></div>}
           </section>
           <section className="gi-plan-preview">
             <div className="gi-icon-tile"><Route size={23}/></div><div><h3>Our plan</h3><p>Apply, watch for letters, ask for answers, and follow up.</p></div><button className="gi-secondary" onClick={()=>{setView("plan");window.scrollTo({top:0,behavior:"auto"});}}>See plan <ChevronRight size={15}/></button>
@@ -135,17 +143,11 @@ export default function GovernmentIntelligence() {
         {state&&view==="plan"&&<section className="gi-panel gi-strategy">
           <button className="gi-text-button" onClick={()=>setView("home")}><ArrowLeft size={15}/> Back to my plan</button>
           <div className="gi-panel-heading"><div><h2>Our plan</h2><p className="gi-sub">One step at a time. Keep proof of everything.</p></div></div>
-          {[
-            {icon:ClipboardList,title:"Apply",text:"Check the program rules, submit the application and keep a copy and proof of delivery."},
-            {icon:Mail,title:"Watch for letters",text:"Check your mail, email and application account. Save every reply, notice and due date."},
-            {icon:FileSearch,title:"Ask why",text:"If denied, request the written reason, your case records and relevant rules. Save the answers."},
-            {icon:Scale,title:"Use your appeal rights",text:"Check which reviews or appeals are available and their deadlines. Follow the available steps if appropriate. Do not wait for records if a deadline is near."},
-            {icon:Send,title:"Report if needed",text:"If an issue remains, organize the proof and identify the right oversight agency or authority. Review before sending a complaint."}
-          ].map((step,i)=><div className="gi-strategy-step" key={step.title}><div className="gi-icon-tile"><step.icon size={22}/></div><div><small>STEP {i+1}</small><h3>{step.title}</h3><p>{step.text}</p></div></div>)}
+          {GOVERNMENT_STEPS.map((step,i)=>({...step,icon:[ClipboardList,Mail,FileSearch,Scale,Send][i]!})).map((step,i)=><div className="gi-strategy-step" key={step.title}><div className="gi-icon-tile"><step.icon size={22}/></div><div><small>STEP {i+1}</small><h3>{step.title}</h3><p>{step.text}</p></div></div>)}
           <p className="gi-sub">This is the general approach, not a report of completed work. Rules and appeal rights differ by program. No application, appeal or complaint is sent automatically. For legal advice, contact a licensed attorney.</p>
           <div className="gi-form-actions"><button className="gi-button" onClick={()=>setView("context")}>Add an update</button><button className="gi-secondary" onClick={()=>setView("home")}>See my top priority</button></div>
         </section>}
-        {state&&view==="calendar"&&<GovernmentCalendar tasks={tasks} onTask={(id,category)=>choose(category as Category,id)}/>}
+        {state&&view==="calendar"&&<GovernmentCalendar tasks={tasks.map(t=>({...t,dueDate:effectiveDueDate(t)}))} onTask={(id,category)=>choose(category as Category,id)}/>}
         {state&&view==="news"&&<GovernmentNews feed={feed}/>}
         {state&&view==="project"&&<>
           <button className="gi-text-button" onClick={()=>{setView("home");setAdding(false);setMessage("");}}><ArrowLeft size={15}/> All projects</button>
@@ -167,6 +169,26 @@ export default function GovernmentIntelligence() {
                 <label>Due date<input type="date" name="dueDate" defaultValue={t.dueDate??""}/></label>
                 <button className="gi-secondary" disabled={busy}>Save changes</button>
               </form>
+              <details className="gi-application"><summary>Application & letters <ChevronRight className="gi-arrow" size={15}/></summary>
+                <p className="gi-sub">Only enter dates and decisions you can confirm. This does not send an application or appeal.</p>
+                <form className="gi-task-planner" onSubmit={e=>{
+                  e.preventDefault();const fields=new FormData(e.currentTarget);
+                  const val=(name:string)=>String(fields.get(name)||"").trim()||undefined;
+                  saveApplication.mutate({id:t.id,version:state.version,application:{
+                    status:fields.get("status") as typeof applicationStatuses[number][0],records:fields.get("records") as typeof recordStatuses[number][0],
+                    submitted:val("submitted"),confirmation:val("confirmation"),decisionDate:val("decisionDate"),reason:val("reason"),appealDeadline:val("appealDeadline")
+                  }});
+                }}>
+                  <label>Application status<select name="status" defaultValue={t.application?.status??"unknown"}>{applicationStatuses.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
+                  <label>Date submitted<input type="date" name="submitted" defaultValue={t.application?.submitted??""}/></label>
+                  <label>Confirmation or reference (optional)<input name="confirmation" maxLength={300} defaultValue={t.application?.confirmation??""}/></label>
+                  <label>Date of decision<input type="date" name="decisionDate" defaultValue={t.application?.decisionDate??""}/></label>
+                  <label>Reason given<input name="reason" maxLength={1500} defaultValue={t.application?.reason??""}/></label>
+                  <label>Appeal deadline, if confirmed<input type="date" name="appealDeadline" defaultValue={t.application?.appealDeadline??""}/></label>
+                  <label>Case records<select name="records" defaultValue={t.application?.records??"unknown"}>{recordStatuses.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
+                  <button className="gi-secondary" disabled={busy}>Save application details</button>
+                </form>
+              </details>
             </details></div></div>)}
           </section>
         </>}
@@ -177,6 +199,11 @@ export default function GovernmentIntelligence() {
             <label className="gi-field">Your main goals<textarea maxLength={4000} rows={4} className="gi-input" value={profile.objective} onChange={e=>setProfile(p=>({...p,objective:e.target.value}))}/></label>
             <div className="gi-field">What do you need help with?</div><div className="gi-goals">{categories.map(c=><label className="gi-goal" key={c.id}><input type="checkbox" checked={profile.goals.includes(c.id)} onChange={e=>setProfile(p=>({...p,goals:e.target.checked?[...p.goals,c.id]:p.goals.filter(g=>g!==c.id)}))}/>{c.name}</label>)}</div>
             {profile.goals.length>0&&<label className="gi-field">Most important goal<select className="gi-input" value={profile.goals[0]} onChange={e=>{const goal=e.target.value as Category;setProfile(p=>({...p,goals:[goal,...p.goals.filter(g=>g!==goal)]}));}}>{categories.filter(c=>profile.goals.includes(c.id)).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}
+            <details className="gi-intake-extra" open><summary>About you (optional)</summary><p className="gi-sub">These details help us narrow down programs. Leave anything you do not know or do not want to share blank. Do not enter passwords, Social Security numbers or bank details.</p>
+              {intakeFields.map(([key,label])=><label className="gi-field" key={key}>{label}<input className="gi-input" maxLength={key==="county"||key==="monthlyIncome"?100:key==="employment"?200:key==="barriers"?1000:300} value={profile.intake?.[key]??""} onChange={e=>setProfile(p=>({...p,intake:{...p.intake,[key]:e.target.value||undefined}}))}/></label>)}
+              <label className="gi-field">How many people in your household?<input type="number" min={1} max={30} className="gi-input" value={profile.intake?.householdSize??""} onChange={e=>setProfile(p=>({...p,intake:{...p.intake,householdSize:e.target.value?Number(e.target.value):undefined}}))}/></label>
+              <label className="gi-field">When do you need help by?<input type="date" className="gi-input" value={profile.intake?.needsBy??""} onChange={e=>setProfile(p=>({...p,intake:{...p.intake,needsBy:e.target.value||undefined}}))}/></label>
+            </details>
             <div className="gi-form-actions"><button className="gi-button" disabled={busy||!profile.goals.length}>Save goals</button></div><p className="gi-sub">We suggest programs to check. We still need to confirm if you qualify.</p>
           </form>
         </section>}
