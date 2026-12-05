@@ -201,3 +201,5 @@
 .gi-root .gi-voice-foot{font-size:10px;color:var(--gi-muted);margin-top:9px}
 @media(max-width:760px){.gi-top-actions{gap:7px}.gi-top-actions .gi-private{display:none}.gi-voice-trigger{padding:7px 9px;min-height:36px}.gi-voice-trigger svg{width:16px}.gi-voice-pop{position:fixed;top:65px;right:14px;max-height:calc(100dvh - 90px);overflow:auto}.gi-top-title h1{font-size:15px}.gi-top-title svg{display:none}}
 @media(max-width:350px){.gi-voice-trigger span{display:none}.gi-top-title h1{font-size:14px}}
+
+.gi-voice-share{display:flex;align-items:flex-start;gap:9px;padding:10px 0;color:var(--gi-ink);font-size:13px}.gi-voice-share span{flex:1;min-width:0}.gi-voice-share strong,.gi-voice-share small{display:block}.gi-voice-share small{font-size:11px;line-height:1.45;color:var(--gi-muted);margin-top:3px}
