@@ -1,8 +1,8 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomUUID, randomBytes } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
-import { adminProcedure, router } from "../_core/trpc";
+import { adminProcedure, publicProcedure, router } from "../_core/trpc";
 import { getDb } from "../db";
 import { exportGoogleDocAsText } from "../googleDriveService";
 import { startGovernmentVoice, stopGovernmentVoice, getGovernmentVoicePermission } from "./governmentVoice";
@@ -78,12 +78,29 @@ const empty = (): Workspace => ({
 
 // The first release is for the single configured owner account only.
 // No user-supplied identity, document ID, or cross-workspace lookup is accepted.
-const ownerProcedure = adminProcedure.use(({ctx, next}) => {
-  const owner = process.env.GOV_INTEL_OWNER_ID;
-  if (!owner || String(ctx.user.id) !== owner) {
-    throw new TRPCError({code: "FORBIDDEN", message: "This workspace is not enabled for your account."});
-  }
+const ownerAdmin = adminProcedure.use(({ctx,next})=>{
+  if (!process.env.GOV_INTEL_OWNER_ID || String(ctx.user.id)!==process.env.GOV_INTEL_OWNER_ID) throw new TRPCError({code:"FORBIDDEN",message:"This workspace is not enabled for your account."});
   return next({ctx});
+});
+const accessHash=(token:string)=>createHash("sha256").update(token).digest("hex");
+const privateLinkError=()=>new TRPCError({code:"UNAUTHORIZED",message:"This private link has expired or was replaced. Create a new link from your signed-in workspace."});
+// This identity is available ONLY to this router, never global admin authentication.
+const ownerProcedure=publicProcedure.use(async ({ctx,next})=>{
+  const ownerId=Number(process.env.GOV_INTEL_OWNER_ID);
+  if(!Number.isSafeInteger(ownerId)||ownerId<1)throw privateLinkError();
+  ctx.res.setHeader("Cache-Control","private, no-store");
+  const supplied=ctx.req.headers["x-government-access"];
+  if(supplied!==undefined){
+    if(typeof supplied!=="string"||!(/^[a-f0-9]{64}$/.test(supplied)))throw privateLinkError();
+    const db=await database();
+    const exists=rows(await db.execute(sql`SELECT to_regclass('public.gov_intel_access_links') AS table_name`))[0]?.table_name;
+    if(!exists)throw privateLinkError();
+    const valid=rows(await db.execute(sql`SELECT l.owner_id FROM public.gov_intel_access_links l JOIN public.users u ON u.id=l.owner_id WHERE l.owner_id=${ownerId} AND l.token_hash=${accessHash(supplied)} AND l.expires_at>now() AND u.role='admin' LIMIT 1`))[0];
+    if(!valid)throw privateLinkError();
+    return next({ctx:{...ctx,ownerId,linkAccess:true}});
+  }
+  if(ctx.user?.role!=="admin"||ctx.user.id!==ownerId)throw privateLinkError();
+  return next({ctx:{...ctx,ownerId,linkAccess:false}});
 });
 
 async function database() {
@@ -194,30 +211,49 @@ function voiceSnapshot(workspace:Workspace,sharePlan:boolean){
   };
 }
 export const governmentIntelligenceRouter = router({
+  createPrivateLink:ownerAdmin.mutation(async ({ctx})=>{
+    ctx.res.setHeader("Cache-Control","private, no-store");
+    const db=await database();
+    await db.execute(sql`CREATE TABLE IF NOT EXISTS public.gov_intel_access_links (
+      owner_id integer PRIMARY KEY, token_hash text NOT NULL, expires_at timestamptz NOT NULL
+    )`);
+    const token=randomBytes(32).toString("hex");
+    await db.execute(sql`INSERT INTO public.gov_intel_access_links (owner_id,token_hash,expires_at)
+      VALUES (${ctx.user.id},${accessHash(token)},now()+interval '24 hours')
+      ON CONFLICT (owner_id) DO UPDATE SET token_hash=excluded.token_hash,expires_at=excluded.expires_at`);
+    return {url:"https://turboresponsehq.ai/government-access#access="+token,hours:24};
+  }),
+  revokePrivateLink:ownerAdmin.mutation(async ({ctx})=>{
+    const db=await database();
+    const exists=rows(await db.execute(sql`SELECT to_regclass('public.gov_intel_access_links') AS table_name`))[0]?.table_name;
+    if(exists)await db.execute(sql`DELETE FROM public.gov_intel_access_links WHERE owner_id=${ctx.user.id}`);
+    return {revoked:true};
+  }),
+
   voiceStart: ownerProcedure.input(z.object({sdp:z.string().min(10).max(50000).refine(s=>s.startsWith("v=0")),sharePlan:z.boolean().default(false)})).mutation(async ({ctx,input})=>{
-    const {workspace}=await load(ctx.user.id);
-    return startGovernmentVoice(ctx.user.id,input.sdp,voiceSnapshot(workspace,input.sharePlan),input.sharePlan);
+    const {workspace}=await load(ctx.ownerId);
+    return startGovernmentVoice(ctx.ownerId,input.sdp,voiceSnapshot(workspace,input.sharePlan),input.sharePlan);
   }),
   voiceReadPlan:ownerProcedure.query(async ({ctx})=>{
-    const permission=getGovernmentVoicePermission(ctx.user.id);
+    const permission=getGovernmentVoicePermission(ctx.ownerId);
     if(permission===undefined)throw new TRPCError({code:"PRECONDITION_FAILED",message:"Start a voice call first."});
-    const {workspace}=await load(ctx.user.id);
+    const {workspace}=await load(ctx.ownerId);
     return voiceSnapshot(workspace,permission);
   }),
   saveApplication:ownerProcedure.input(z.object({id:z.string().max(80),version:z.number().int().nonnegative(),application:applicationSchema})).mutation(async ({ctx,input})=>{
-    const state=await load(ctx.user.id);
+    const state=await load(ctx.ownerId);
     if(state.version!==input.version)throw new TRPCError({code:"CONFLICT",message:"Reload before saving."});
     if(!state.workspace.tasks.some(t=>t.id===input.id))throw new TRPCError({code:"NOT_FOUND"});
     state.workspace.tasks=state.workspace.tasks.map(t=>t.id===input.id?{...t,application:input.application,...(input.application.status==="denied"&&input.application.appealDeadline?{done:false}: {})}:t);
-    return save(ctx.user.id,state.version,workspaceSchema.parse(state.workspace));
+    return save(ctx.ownerId,state.version,workspaceSchema.parse(state.workspace));
   }),
-  voiceStop: ownerProcedure.mutation(({ctx})=>stopGovernmentVoice(ctx.user.id)),
+  voiceStop: ownerProcedure.mutation(({ctx})=>stopGovernmentVoice(ctx.ownerId)),
   get: ownerProcedure.query(async ({ctx}) => ({
-    ...await load(ctx.user.id),
+    ...await load(ctx.ownerId),
     sourceConfigured: Boolean(process.env.GOV_INTEL_BOOTSTRAP_JSON || process.env.GOV_INTEL_SOURCE_ID),
   })),
   updateProfile: ownerProcedure.input(z.object({version:z.number().int().nonnegative(), profile:profileSchema})).mutation(async ({ctx,input}) => {
-    const state = await load(ctx.user.id);
+    const state = await load(ctx.ownerId);
     if (state.version !== input.version) throw new TRPCError({code:"CONFLICT",message:"Reload before saving."});
     const workspace = state.workspace;
     workspace.profile = input.profile;
@@ -226,10 +262,11 @@ export const governmentIntelligenceRouter = router({
       const id = createHash("sha256").update(item.title).digest("hex").slice(0,24);
       if (!workspace.tasks.some(t => t.id === id)) workspace.tasks.push({...item,id,done:false});
     }
-    return save(ctx.user.id, state.version, workspaceSchema.parse(workspace));
+    return save(ctx.ownerId, state.version, workspaceSchema.parse(workspace));
   }),
   importPlan: ownerProcedure.mutation(async ({ctx}) => {
-    const state = await load(ctx.user.id);
+    if(ctx.linkAccess)throw new TRPCError({code:"FORBIDDEN",message:"Import the plan from your signed-in workspace."});
+    const state = await load(ctx.ownerId);
     if (state.workspace.imported) return state;
     const seed = process.env.GOV_INTEL_BOOTSTRAP_JSON;
     let imported: Workspace;
@@ -256,38 +293,38 @@ export const governmentIntelligenceRouter = router({
       profile: {...current.profile, location:current.profile.location || imported.profile.location, objective:current.profile.objective || imported.profile.objective, goals:categories.filter(c => current.profile.goals.includes(c) || imported.profile.goals.includes(c))},
       tasks:[...current.tasks, ...imported.tasks.filter(t => !current.tasks.some(old => old.id === t.id || old.title.toLowerCase() === t.title.toLowerCase()))],
     };
-    return save(ctx.user.id, state.version, workspaceSchema.parse(combined));
+    return save(ctx.ownerId, state.version, workspaceSchema.parse(combined));
   }),
   toggle: ownerProcedure.input(z.object({id:z.string().max(80),done:z.boolean(),version:z.number().int().nonnegative()})).mutation(async ({ctx,input}) => {
-    const state = await load(ctx.user.id);
+    const state = await load(ctx.ownerId);
     if (state.version !== input.version) throw new TRPCError({code:"CONFLICT",message:"Reload before saving."});
     if (!state.workspace.tasks.some(t => t.id === input.id)) throw new TRPCError({code:"NOT_FOUND"});
     state.workspace.tasks = state.workspace.tasks.map(t => t.id === input.id ? {...t,done:input.done} : t);
-    return save(ctx.user.id,state.version,state.workspace);
+    return save(ctx.ownerId,state.version,state.workspace);
   }),
   addNote: ownerProcedure.input(z.object({text:z.string().trim().min(1).max(10000),version:z.number().int().nonnegative()})).mutation(async ({ctx,input}) => {
-    const state = await load(ctx.user.id);
+    const state = await load(ctx.ownerId);
     if (state.version !== input.version) throw new TRPCError({code:"CONFLICT",message:"Reload before saving."});
     state.workspace.notes.unshift({id:randomUUID(),text:input.text,createdAt:new Date().toISOString()});
-    return save(ctx.user.id,state.version,workspaceSchema.parse(state.workspace));
+    return save(ctx.ownerId,state.version,workspaceSchema.parse(state.workspace));
   }),
   setTaskPlan: ownerProcedure.input(z.object({
     id:z.string().max(80),version:z.number().int().nonnegative(),
     responsibility:taskResponsibility,priority:taskPriority,stage:taskStage,
     dueDate:taskDueDate.nullable(),
   })).mutation(async ({ctx,input}) => {
-    const state = await load(ctx.user.id);
+    const state = await load(ctx.ownerId);
     if (state.version !== input.version) throw new TRPCError({code:"CONFLICT",message:"Reload before saving."});
     if (!state.workspace.tasks.some(t => t.id === input.id)) throw new TRPCError({code:"NOT_FOUND"});
     const {id,version,dueDate,...plan}=input;
     state.workspace.tasks=state.workspace.tasks.map(t=>t.id===id?{...t,...plan,dueDate:dueDate??undefined}:t);
-    return save(ctx.user.id,state.version,workspaceSchema.parse(state.workspace));
+    return save(ctx.ownerId,state.version,workspaceSchema.parse(state.workspace));
   }),
   addTask: ownerProcedure.input(z.object({category,title:z.string().trim().min(1).max(240),detail:z.string().max(4000),url:link,responsibility:taskResponsibility.optional(),priority:taskPriority.optional(),version:z.number().int().nonnegative()})).mutation(async ({ctx,input}) => {
-    const state = await load(ctx.user.id);
+    const state = await load(ctx.ownerId);
     if (state.version !== input.version) throw new TRPCError({code:"CONFLICT",message:"Reload before saving."});
     const {version,...task}=input;
     state.workspace.tasks.push({...task,id:randomUUID(),done:false});
-    return save(ctx.user.id,state.version,workspaceSchema.parse(state.workspace));
+    return save(ctx.ownerId,state.version,workspaceSchema.parse(state.workspace));
   }),
 });
