@@ -40,6 +40,7 @@ export default function AdminCommandCenter() {
       <div style={styles.header}>
         <div style={styles.logo}>⚡ TURBO MISSION CONTROL</div>
         <nav style={styles.nav}>
+          <a href="/admin/government-intelligence" style={{...styles.navBtn(false), textDecoration:"none"}}>Government Intelligence</a>
           {(['home', 'signals', 'pipeline', 'workspaces', 'tasks'] as Tab[]).map(t => (
             <button key={t} style={styles.navBtn(tab === t)} onClick={() => setTab(t)}>
               {t === 'home' ? 'Mission Control' : t === 'signals' ? 'Turbo Signals' : t.charAt(0).toUpperCase() + t.slice(1)}
