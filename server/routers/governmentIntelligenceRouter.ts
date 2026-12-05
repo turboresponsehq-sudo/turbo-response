@@ -147,7 +147,8 @@ export const governmentIntelligenceRouter = router({
     if (state.version !== input.version) throw new TRPCError({code:"CONFLICT",message:"Reload before saving."});
     const workspace = state.workspace;
     workspace.profile = input.profile;
-    for (const item of starter.filter(t => input.profile.goals.includes(t.category))) {
+    const existingCategories = new Set(workspace.tasks.map(t=>t.category));
+    for (const item of starter.filter(t => input.profile.goals.includes(t.category) && !existingCategories.has(t.category))) {
       const id = createHash("sha256").update(item.title).digest("hex").slice(0,24);
       if (!workspace.tasks.some(t => t.id === id)) workspace.tasks.push({...item,id,done:false});
     }
