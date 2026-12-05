@@ -129,7 +129,7 @@ const starter: {category: z.infer<typeof category>; title: string; detail: strin
 export const governmentIntelligenceRouter = router({
   get: ownerProcedure.query(async ({ctx}) => ({
     ...await load(ctx.user.id),
-    sourceConfigured: Boolean(process.env.GOV_INTEL_SOURCE_ID),
+    sourceConfigured: Boolean(process.env.GOV_INTEL_BOOTSTRAP_JSON || process.env.GOV_INTEL_SOURCE_ID),
   })),
   updateProfile: ownerProcedure.input(z.object({version:z.number().int().nonnegative(), profile:profileSchema})).mutation(async ({ctx,input}) => {
     const state = await load(ctx.user.id);
@@ -145,18 +145,30 @@ export const governmentIntelligenceRouter = router({
   importPlan: ownerProcedure.mutation(async ({ctx}) => {
     const state = await load(ctx.user.id);
     if (state.workspace.imported) return state;
-    const source = process.env.GOV_INTEL_SOURCE_ID;
-    if (!source || !/^[\w-]{10,150}$/.test(source)) throw new TRPCError({code:"PRECONDITION_FAILED",message:"No approved plan source is configured."});
-    let text: string;
-    try { text = await exportGoogleDocAsText(source); }
-    catch { throw new TRPCError({code:"PRECONDITION_FAILED",message:"The existing Google Drive connection cannot read the approved plan. Reconnect Drive from Mission Control and retry."}); }
-    if (typeof text !== "string" || text.length > 150000) throw new TRPCError({code:"BAD_REQUEST",message:"Plan source is not supported."});
-    const imported = parsePlan(text);
+    const seed = process.env.GOV_INTEL_BOOTSTRAP_JSON;
+    let imported: Workspace;
+    if (seed) {
+      // Private, server-only initialization snapshot. Never returned without owner authorization.
+      try {
+        if (seed.length > 150000) throw new Error("too_large");
+        imported = workspaceSchema.parse(JSON.parse(seed));
+      } catch {
+        throw new TRPCError({code:"PRECONDITION_FAILED",message:"The configured private plan could not be loaded."});
+      }
+    } else {
+      const source = process.env.GOV_INTEL_SOURCE_ID;
+      if (!source || !/^[\w-]{10,150}$/.test(source)) throw new TRPCError({code:"PRECONDITION_FAILED",message:"No approved plan source is configured."});
+      let text: string;
+      try { text = await exportGoogleDocAsText(source); }
+      catch { throw new TRPCError({code:"PRECONDITION_FAILED",message:"The existing Google Drive connection cannot read the approved plan. Reconnect Drive from Mission Control and retry."}); }
+      if (typeof text !== "string" || text.length > 150000) throw new TRPCError({code:"BAD_REQUEST",message:"Plan source is not supported."});
+      imported = parsePlan(text);
+    }
     if (!imported.tasks.length) throw new TRPCError({code:"BAD_REQUEST",message:"No action items found in the approved plan."});
     const current = state.workspace;
     const combined = {...current, imported:true,
-      profile: {...current.profile, objective:current.profile.objective || imported.profile.objective, goals:categories.filter(c => current.profile.goals.includes(c) || imported.profile.goals.includes(c))},
-      tasks:[...current.tasks, ...imported.tasks.filter(t => !current.tasks.some(old => old.id === t.id))],
+      profile: {...current.profile, location:current.profile.location || imported.profile.location, objective:current.profile.objective || imported.profile.objective, goals:categories.filter(c => current.profile.goals.includes(c) || imported.profile.goals.includes(c))},
+      tasks:[...current.tasks, ...imported.tasks.filter(t => !current.tasks.some(old => old.id === t.id || old.title.toLowerCase() === t.title.toLowerCase()))],
     };
     return save(ctx.user.id, state.version, workspaceSchema.parse(combined));
   }),
