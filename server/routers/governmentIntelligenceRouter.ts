@@ -8,6 +8,7 @@ import { exportGoogleDocAsText } from "../googleDriveService";
 import { startGovernmentVoice, stopGovernmentVoice, getGovernmentVoicePermission } from "./governmentVoice";
 import { buildPlan, localDate, effectiveDueDate } from "../../shared/governmentPriority";
 import { GOVERNMENT_MANUAL_VERSION } from "../../shared/governmentManual";
+import { publicProgramReferences } from "../../shared/governmentSources";
 
 const categories = ["housing", "business", "education", "accountability"] as const;
 const category = z.enum(categories);
@@ -163,6 +164,11 @@ const starter: {category: z.infer<typeof category>; title: string; detail: strin
 // Build a fresh, bounded, owner-scoped snapshot. The dashboard and voice
 // agree on the same priority calculation. No private details leave the server
 // without an explicit voice-start request and the appropriate sharing choice.
+function applicationBrief(application:Workspace["tasks"][number]["application"]){
+  if(!application)return null;
+  const {confirmation,reason,...rest}=application;
+  return {...rest,reason:reason?.slice(0,300)};
+}
 function voiceSnapshot(workspace:Workspace,sharePlan:boolean){
   const pending=workspace.tasks.filter(t=>!t.done);
   const today=localDate();
@@ -175,13 +181,13 @@ function voiceSnapshot(workspace:Workspace,sharePlan:boolean){
     total:workspace.tasks.length,complete:plan.completed,waiting:plan.waiting.length,
     topPriority:top?{id:top.id,title:top.title,category:top.category,reason:plan.reason,
       suggested:plan.suggested,nextStep:plan.nextStep,stage:top.stage??"queued",dueDate:effectiveDueDate(top)??null,
-      ...(sharePlan?{detail:top.detail.slice(0,1000),source:top.url,application:top.application??null}:{})
+      ...(sharePlan?{detail:top.detail.slice(0,1000),source:top.url,application:applicationBrief(top.application),references:publicProgramReferences(top.title)}:{})
     }:null,
     nextTasks:ranked.slice(0,12).map(t=>({title:t.title,category:t.category,priority:t.priority??"normal",dueDate:effectiveDueDate(t)??null,stage:t.stage??"queued",responsibility:t.responsibility??null})),
     projects:categories.map(category=>({category,open:pending.filter(t=>t.category===category).length})),
     details:sharePlan?{
       profile:workspace.profile,
-      tasks:pending.slice(0,28).map(t=>({title:t.title,detail:t.detail.slice(0,350),source:t.url.slice(0,400),application:t.application??null})),
+      tasks:pending.slice(0,28).map(t=>({title:t.title,detail:t.detail.slice(0,350),source:t.url.slice(0,400),application:applicationBrief(t.application),references:publicProgramReferences(t.title)})),
       recentUpdates:workspace.notes.slice(0,3).map(n=>({date:n.createdAt,text:n.text.slice(0,500)})),
       limits:"Saved user information and research leads, not verified eligibility. Some details shortened. No live web or mailbox access."
     }:undefined
