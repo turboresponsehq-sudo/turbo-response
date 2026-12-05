@@ -15,7 +15,7 @@ async function hangup(owner:number,id:string){
 export async function stopGovernmentVoice(owner:number){
   const session=sessions.get(owner);
   if(!session)return {stopped:true};
-  try{await hangup(owner,session.id);clearTimeout(session.timer);sessions.delete(owner);return {stopped:true};}
+  try{await hangup(owner,session.id);clearTimeout(session.timer);if(sessions.get(owner)?.id===session.id)sessions.delete(owner);return {stopped:true};}
   catch{throw failure("Remote voice disconnection could not be confirmed. The browser microphone is closed; retry End voice.");}
 }
 export async function startGovernmentVoice(owner:number,sdp:string,summary:unknown){
