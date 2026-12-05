@@ -210,7 +210,60 @@ function voiceSnapshot(workspace:Workspace,sharePlan:boolean){
     }:undefined
   };
 }
+// Public interest requests are separate from the owner workspace and from
+// government benefit applications. Never provision an admin or spend AI credits.
+const requestSchema=z.object({
+  requestId:z.string().uuid(),
+  name:z.string().trim().min(2).max(120),
+  email:z.string().trim().email().max(254),
+  phone:z.string().trim().max(40).optional(),
+  location:z.string().trim().min(2).max(150),
+  needs:z.array(z.enum(["housing","bills","food","school","work","business","denial","other"])).min(1).max(8),
+  situation:z.string().trim().max(1500).optional(),
+  deadline:taskDueDate.optional(),
+  consent:z.literal(true),
+  website:z.string().max(200).optional(),
+});
+async function ensureRequests(){
+  const db=await database();
+  await db.execute(sql`CREATE TABLE IF NOT EXISTS public.gov_intel_service_requests (
+    id uuid PRIMARY KEY, reference text NOT NULL UNIQUE,
+    payload jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+  )`);
+  return db;
+}
+const recentPublicRequests=new Map<string,number[]>();
 export const governmentIntelligenceRouter = router({
+  submitServiceRequest:publicProcedure.input(requestSchema).mutation(async ({ctx,input})=>{
+    ctx.res.setHeader("Cache-Control","private, no-store");
+    if(input.website)throw new TRPCError({code:"BAD_REQUEST",message:"Please check your form and try again."});
+    // Origin check, bounded input and process-local throttling. No raw IP is stored.
+    const origin=ctx.req.headers.origin;
+    if(origin&&origin!=="https://turboresponsehq.ai"&&origin!=="https://turbo-response-backend.onrender.com"&&!(process.env.NODE_ENV!=="production"&&/^http:\/\/localhost:\d+$/.test(origin)))throw new TRPCError({code:"FORBIDDEN"});
+    const now=Date.now(),key=accessHash(ctx.req.ip||"unknown");
+    for(const [k,v] of recentPublicRequests)if(!v.some(t=>now-t<3600000))recentPublicRequests.delete(k);
+    const recent=(recentPublicRequests.get(key)||[]).filter(t=>now-t<3600000);
+    if(recent.length>=8||recentPublicRequests.size>=10000)throw new TRPCError({code:"TOO_MANY_REQUESTS",message:"Too many requests. Try again later."});
+    recentPublicRequests.set(key,[...recent,now]);
+    const db=await ensureRequests();
+    const reference="GI-"+randomBytes(8).toString("hex").toUpperCase();
+    const {requestId,website,...payload}=input;
+    // Duplicate clicks/retries cannot create multiple records. A repeated ID
+    // does not disclose the previously saved request or its reference.
+    const saved=rows(await db.execute(sql`INSERT INTO public.gov_intel_service_requests (id,reference,payload)
+      VALUES (${requestId}::uuid,${reference},${JSON.stringify(payload)}::jsonb)
+      ON CONFLICT (id) DO NOTHING RETURNING reference`));
+    return {received:true,reference:saved[0]?.reference??null};
+  }),
+  listServiceRequests:ownerAdmin.query(async ({ctx})=>{
+    ctx.res.setHeader("Cache-Control","private, no-store");
+    const db=await database();
+    const exists=rows(await db.execute(sql`SELECT to_regclass('public.gov_intel_service_requests') AS table_name`))[0]?.table_name;
+    if(!exists)return [];
+    const result=rows(await db.execute(sql`SELECT id,reference,payload,created_at FROM public.gov_intel_service_requests ORDER BY created_at DESC LIMIT 100`));
+    return result.map(r=>({id:String(r.id),reference:String(r.reference),createdAt:new Date(r.created_at).toISOString(),request:requestSchema.omit({requestId:true,website:true}).parse(r.payload)}));
+  }),
+
   createPrivateLink:ownerAdmin.mutation(async ({ctx})=>{
     ctx.res.setHeader("Cache-Control","private, no-store");
     const db=await database();
