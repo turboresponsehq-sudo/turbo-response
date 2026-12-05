@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Building2, House, GraduationCap, Landmark, ArrowUpRight, ClipboardList, Plus, MessageSquare, ShieldCheck, CheckCircle2, RefreshCw, ArrowLeft } from "lucide-react";
+import { Building2, House, GraduationCap, Landmark, ArrowUpRight, ClipboardList, Plus, MessageSquare, ShieldCheck, ArrowLeft } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 
 const categories = [
@@ -18,7 +18,7 @@ const title="text-lg font-bold text-[#102640]";
 
 export default function GovernmentIntelligence() {
   const utils=trpc.useUtils();
-  const q=trpc.governmentIntelligence.get.useQuery(undefined,{retry:false,refetchOnWindowFocus:false});
+  const q=trpc.governmentIntelligence.get.useQuery(undefined,{retry:false,refetchOnWindowFocus:false,refetchOnMount:"always",gcTime:0});
   type State=NonNullable<typeof q.data>;
   const update=(result:Omit<State,"sourceConfigured">)=>{
     utils.governmentIntelligence.get.setData(undefined,old=>({...result,sourceConfigured:old?.sourceConfigured??false}));
@@ -39,7 +39,7 @@ export default function GovernmentIntelligence() {
   const addNote=trpc.governmentIntelligence.addNote.useMutation({onSuccess:r=>{update(r);setNote("");setMessage("Context saved to your private workspace.");},onError});
   const addTask=trpc.governmentIntelligence.addTask.useMutation({onSuccess:r=>{update(r);setTaskTitle("");setTaskDetail("");setTaskUrl("");setAdding(false);},onError});
   const busy=importPlan.isPending||saveProfile.isPending||toggle.isPending||addNote.isPending||addTask.isPending;
-  const state=q.data;
+  const state=q.isSuccess && q.isFetchedAfterMount ? q.data : undefined;
   const tasks=state?.workspace.tasks??[];
   const count=tasks.filter(t=>t.done).length;
   const openIntake=()=>{if(state)setProfile({...state.workspace.profile,goals:[...state.workspace.profile.goals]});setView("intake");setMessage("");};
