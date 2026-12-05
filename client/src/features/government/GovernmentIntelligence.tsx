@@ -22,7 +22,7 @@ const applicationStatuses=[["unknown","Not confirmed"],["not_applied","Not appli
 const recordStatuses=[["unknown","Not confirmed"],["not_requested","Not requested"],["requested","Requested"],["received","Received"]] as const;
 
 
-export default function GovernmentIntelligence({privateAccess=false,onLeave}:{privateAccess?:boolean;onLeave?:()=>void}={}) {
+export default function GovernmentIntelligence({privateAccess=false,clientAccess=false,onLeave}:{privateAccess?:boolean;clientAccess?:boolean;onLeave?:()=>void}={}) {
   const utils=trpc.useUtils();
   const q=trpc.governmentIntelligence.get.useQuery(undefined,{retry:false,refetchOnWindowFocus:false,refetchOnMount:"always",gcTime:0});
   type State=NonNullable<typeof q.data>;
@@ -104,13 +104,13 @@ export default function GovernmentIntelligence({privateAccess=false,onLeave}:{pr
       <div className="gi-brand"><ShieldCheck size={32} strokeWidth={1.6}/><div><strong>TURBO RESPONSE</strong><span>Government Intelligence</span></div></div>
       <nav aria-label="Workspace navigation">{nav()}</nav>
       {state&&<CivicSidebar onCalendar={()=>openCivic("calendar")} onNews={()=>openCivic("news")} feed={feed}/> }
-      <div className="gi-side-bottom">{privateAccess?<button className="gi-nav-button" onClick={()=>{utils.governmentIntelligence.get.reset();onLeave?.();}}>Close private access</button>:<a href="/admin/command-center"><ArrowLeft size={15}/> Mission Control</a>}<div className="gi-secure"><LockKeyhole size={15}/> Secure workspace</div></div>
+      <div className="gi-side-bottom">{privateAccess?<button className="gi-nav-button" onClick={()=>{if(!clientAccess)void utils.governmentIntelligence.get.reset();onLeave?.();}}>{clientAccess?"Sign out":"Close private access"}</button>:<a href="/admin/command-center"><ArrowLeft size={15}/> Mission Control</a>}<div className="gi-secure"><LockKeyhole size={15}/> Secure workspace</div></div>
     </aside>
     <main className="gi-main">
       <header className="gi-top">
         <div className="gi-top-title"><Landmark size={25} strokeWidth={1.7}/><h1>Government Intelligence OS</h1></div>
-        <div className="gi-top-actions">{state&&<GovernmentVoice onNavigate={navigateVoice} onDraft={draftVoice}/>}<div className="gi-private"><LockKeyhole size={14}/> Private workspace</div></div>
-        {privateAccess?<button className="gi-mobile-back gi-text-button" aria-label="Close private access" onClick={()=>{utils.governmentIntelligence.get.reset();onLeave?.();}}><ArrowLeft size={20}/></button>:<a className="gi-mobile-back" href="/admin/command-center" aria-label="Return to Mission Control"><ArrowLeft size={20}/></a>}
+        <div className="gi-top-actions">{state&&!clientAccess&&<GovernmentVoice onNavigate={navigateVoice} onDraft={draftVoice}/>}<div className="gi-private"><LockKeyhole size={14}/> Private workspace</div></div>
+        {privateAccess?<button className="gi-mobile-back gi-text-button" aria-label="Close private access" onClick={()=>{if(!clientAccess)void utils.governmentIntelligence.get.reset();onLeave?.();}}><ArrowLeft size={20}/></button>:<a className="gi-mobile-back" href="/admin/command-center" aria-label="Return to Mission Control"><ArrowLeft size={20}/></a>}
       </header>
       <nav className="gi-mobile-nav" aria-label="Mobile workspace navigation">{nav()}</nav>
       {state&&<div className="gi-mobile-civic"><CivicSidebar onCalendar={()=>openCivic("calendar")} onNews={()=>openCivic("news")} feed={feed}/></div>}
