@@ -297,6 +297,26 @@ export const governmentIntelligenceRouter = router({
     const workspace:Workspace={profile:{location:request.location,objective:request.situation||"Find relevant resources and next steps.",goals,intake:request.deadline?{needsBy:request.deadline}:{}},tasks:goals.map(g=>({id:randomUUID(),category:g,title:"Review "+({housing:"housing and assistance",education:"school and jobs",business:"business opportunities",accountability:"government records and review options"}[g]),detail:"Confirm the relevant program, service area, requirements and next step with Turbo Response. No application has been submitted.",url:"",done:false,responsibility:"research",stage:"queued"})),notes:[],imported:true};
     return inviteGovernmentClient(input.id,request.email,workspaceSchema.parse(workspace),input.channel);
   }),
+  clientPlanForReview:ownerAdmin.input(z.object({id:z.string().uuid()})).query(async ({input})=>{
+    const db=await database();
+    if(!await clientTableExists())throw new TRPCError({code:"NOT_FOUND"});
+    const r=rows(await db.execute(sql`SELECT id,payload,version,status FROM public.gov_intel_clients WHERE request_id=${input.id}::uuid`))[0];
+    if(!r)throw new TRPCError({code:"NOT_FOUND"});
+    return {workspace:workspaceSchema.parse(r.payload),version:Number(r.version),status:String(r.status)};
+  }),
+  addClientPlanTask:ownerAdmin.input(z.object({id:z.string().uuid(),version:z.number().int().positive(),category,title:z.string().trim().min(1).max(240),detail:z.string().max(4000),url:link,responsibility:taskResponsibility,priority:taskPriority,dueDate:taskDueDate.optional()})).mutation(async ({input})=>{
+    const db=await database();
+    if(!await clientTableExists())throw new TRPCError({code:"NOT_FOUND"});
+    const row=rows(await db.execute(sql`SELECT id,payload,version FROM public.gov_intel_clients WHERE request_id=${input.id}::uuid AND status IN ('invited','active')`))[0];
+    if(!row)throw new TRPCError({code:"NOT_FOUND"});
+    if(Number(row.version)!==input.version)throw new TRPCError({code:"CONFLICT",message:"The client plan changed. Refresh before saving."});
+    const workspace=workspaceSchema.parse(row.payload);
+    const {id,version,...task}=input;
+    workspace.tasks.push({...task,id:randomUUID(),done:false,stage:"queued"});
+    const saved=rows(await db.execute(sql`UPDATE public.gov_intel_clients SET payload=${JSON.stringify(workspaceSchema.parse(workspace))}::jsonb,version=version+1,updated_at=now() WHERE id=${row.id} AND version=${version} AND status IN ('invited','active') RETURNING version`))[0];
+    if(!saved)throw new TRPCError({code:"CONFLICT",message:"The client plan changed. Refresh before saving."});
+    return {saved:true};
+  }),
   revokeServiceClient:ownerAdmin.input(z.object({id:z.string().uuid()})).mutation(({input})=>revokeGovernmentClient(input.id)),
   clientClaim:publicProcedure.input(z.object({token:z.string().regex(/^[a-f0-9]{64}$/),password:z.string().min(8).max(72)})).mutation(({ctx,input})=>claimGovernmentClient(ctx,input.token,input.password)),
   clientLogin:publicProcedure.input(z.object({email:z.string().email().max(254),password:z.string().min(1).max(72)})).mutation(({ctx,input})=>loginGovernmentClient(ctx,input.email,input.password)),
