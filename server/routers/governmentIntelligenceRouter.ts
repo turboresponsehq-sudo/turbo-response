@@ -12,6 +12,13 @@ const link = z.string().max(2000).refine(s => {
   if (!s) return true;
   try { return ["https:", "http:"].includes(new URL(s).protocol); } catch { return false; }
 });
+const taskResponsibility = z.enum(["client", "research"]);
+const taskPriority = z.enum(["high", "normal"]);
+const taskStage = z.enum(["queued", "ready", "waiting", "in_progress"]);
+const taskDueDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(s => {
+  const d = new Date(s + "T00:00:00Z");
+  return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === s;
+}, "Use a valid calendar date");
 const taskSchema = z.object({
   id: z.string().min(1).max(80),
   category,
@@ -19,6 +26,10 @@ const taskSchema = z.object({
   detail: z.string().max(4000),
   url: link,
   done: z.boolean(),
+  responsibility: taskResponsibility.optional(),
+  priority: taskPriority.optional(),
+  stage: taskStage.optional(),
+  dueDate: taskDueDate.optional(),
 });
 const profileSchema = z.object({
   location: z.string().max(200),
@@ -136,7 +147,8 @@ export const governmentIntelligenceRouter = router({
     if (state.version !== input.version) throw new TRPCError({code:"CONFLICT",message:"Reload before saving."});
     const workspace = state.workspace;
     workspace.profile = input.profile;
-    for (const item of starter.filter(t => input.profile.goals.includes(t.category))) {
+    const existingCategories = new Set(workspace.tasks.map(t=>t.category));
+    for (const item of starter.filter(t => input.profile.goals.includes(t.category) && !existingCategories.has(t.category))) {
       const id = createHash("sha256").update(item.title).digest("hex").slice(0,24);
       if (!workspace.tasks.some(t => t.id === id)) workspace.tasks.push({...item,id,done:false});
     }
@@ -185,7 +197,19 @@ export const governmentIntelligenceRouter = router({
     state.workspace.notes.unshift({id:randomUUID(),text:input.text,createdAt:new Date().toISOString()});
     return save(ctx.user.id,state.version,workspaceSchema.parse(state.workspace));
   }),
-  addTask: ownerProcedure.input(z.object({category,title:z.string().trim().min(1).max(240),detail:z.string().max(4000),url:link,version:z.number().int().nonnegative()})).mutation(async ({ctx,input}) => {
+  setTaskPlan: ownerProcedure.input(z.object({
+    id:z.string().max(80),version:z.number().int().nonnegative(),
+    responsibility:taskResponsibility,priority:taskPriority,stage:taskStage,
+    dueDate:taskDueDate.nullable(),
+  })).mutation(async ({ctx,input}) => {
+    const state = await load(ctx.user.id);
+    if (state.version !== input.version) throw new TRPCError({code:"CONFLICT",message:"Reload before saving."});
+    if (!state.workspace.tasks.some(t => t.id === input.id)) throw new TRPCError({code:"NOT_FOUND"});
+    const {id,version,dueDate,...plan}=input;
+    state.workspace.tasks=state.workspace.tasks.map(t=>t.id===id?{...t,...plan,dueDate:dueDate??undefined}:t);
+    return save(ctx.user.id,state.version,workspaceSchema.parse(state.workspace));
+  }),
+  addTask: ownerProcedure.input(z.object({category,title:z.string().trim().min(1).max(240),detail:z.string().max(4000),url:link,responsibility:taskResponsibility.optional(),priority:taskPriority.optional(),version:z.number().int().nonnegative()})).mutation(async ({ctx,input}) => {
     const state = await load(ctx.user.id);
     if (state.version !== input.version) throw new TRPCError({code:"CONFLICT",message:"Reload before saving."});
     const {version,...task}=input;
