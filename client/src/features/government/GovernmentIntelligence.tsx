@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Building2, House, GraduationCap, Landmark, ArrowUpRight, ClipboardList, Plus, MessageSquare, ShieldCheck, ArrowLeft, LayoutDashboard, ChevronRight, LockKeyhole } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import "./GovernmentIntelligence.css";
+import { CivicSidebar, GovernmentCalendar, GovernmentNews, usePolicyNews } from "./GovernmentCivic";
 import { buildPlan, localDate, priorityReason, rankTasks } from "./priorityPlan";
 
 const categories = [
@@ -20,7 +21,7 @@ export default function GovernmentIntelligence() {
   const update=(result:Omit<State,"sourceConfigured">)=>{
     utils.governmentIntelligence.get.setData(undefined,old=>({...result,sourceConfigured:old?.sourceConfigured??false}));
   };
-  const [view,setView]=useState<"home"|"intake"|"context"|"project">("home");
+  const [view,setView]=useState<"home"|"intake"|"context"|"project"|"calendar"|"news">("home");
   const [active,setActive]=useState<Category>("housing");
   const [profile,setProfile]=useState<Profile>({location:"",objective:"",goals:[]});
   const [note,setNote]=useState("");
@@ -46,6 +47,7 @@ export default function GovernmentIntelligence() {
       importPlan.mutate();
     }
   },[state?.sourceConfigured,state?.version,state?.workspace.imported,busy,importPlan.mutate]);
+  const feed=usePolicyNews(Boolean(state));
   const tasks=state?.workspace.tasks??[];
   const count=tasks.filter(t=>t.done).length;
   const openIntake=()=>{if(state)setProfile({...state.workspace.profile,goals:[...state.workspace.profile.goals]});setView("intake");setMessage("");};
@@ -58,6 +60,7 @@ export default function GovernmentIntelligence() {
     }else window.scrollTo({top:0,behavior:"auto"});
   },[view,active,openTask]);
 
+  const openCivic=(page:"calendar"|"news")=>{setView(page);setMessage("");window.scrollTo({top:0,behavior:"auto"});};
   const current=categories.find(c=>c.id===active)!;
   const focus=state?.workspace.profile.goals[0];
   const today=localDate();
@@ -74,6 +77,7 @@ export default function GovernmentIntelligence() {
     <aside className="gi-side">
       <div className="gi-brand"><ShieldCheck size={32} strokeWidth={1.6}/><div><strong>TURBO RESPONSE</strong><span>Government Intelligence</span></div></div>
       <nav aria-label="Workspace navigation">{nav()}</nav>
+      {state&&<CivicSidebar onCalendar={()=>openCivic("calendar")} onNews={()=>openCivic("news")} feed={feed}/> }
       <div className="gi-side-bottom"><a href="/admin/command-center"><ArrowLeft size={15}/> Mission Control</a><div className="gi-secure"><LockKeyhole size={15}/> Secure workspace</div></div>
     </aside>
     <main className="gi-main">
@@ -83,6 +87,7 @@ export default function GovernmentIntelligence() {
         <a className="gi-mobile-back" href="/admin/command-center" aria-label="Return to Mission Control"><ArrowLeft size={20}/></a>
       </header>
       <nav className="gi-mobile-nav" aria-label="Mobile workspace navigation">{nav()}</nav>
+      {state&&<div className="gi-mobile-civic"><CivicSidebar onCalendar={()=>openCivic("calendar")} onNews={()=>openCivic("news")} feed={feed}/></div>}
       <div className="gi-content">
         {(q.isLoading||(!state&&!q.isError))&&<div className="gi-panel">Loading your secure workspace…</div>}
         {q.isError&&<div className="gi-panel"><h2>Workspace unavailable</h2><p className="gi-sub">{q.error.message}</p><div className="gi-form-actions"><button className="gi-secondary" onClick={()=>q.refetch()}>Retry</button></div></div>}
@@ -111,6 +116,8 @@ export default function GovernmentIntelligence() {
           <details className="gi-objective"><summary>Your intake & overall goal <ChevronRight size={15}/></summary><p>{state.workspace.profile.objective||"No goal description saved yet."}</p><button className="gi-text-button" onClick={openIntake}>Edit intake</button></details>
           <section className="gi-rights"><Landmark size={24} strokeWidth={1.5}/><div><p>“Public officers are the trustees and servants of the people and are at all times amenable to them.”</p><cite>Georgia Constitution · Article I, Section II, Paragraph I</cite></div></section>
         </>}
+        {state&&view==="calendar"&&<GovernmentCalendar tasks={tasks} onTask={(id,category)=>choose(category as Category,id)}/>}
+        {state&&view==="news"&&<GovernmentNews feed={feed}/>}
         {state&&view==="project"&&<>
           <button className="gi-text-button" onClick={()=>{setView("home");setAdding(false);setMessage("");}}><ArrowLeft size={15}/> All projects</button>
           <div className="gi-heading" style={{marginTop:12}}><div><h2>{current.name}</h2><p>{openSelected} open actions · {selected.length-openSelected} completed</p></div><button className="gi-button" onClick={()=>setAdding(v=>!v)}>{adding?"Close":"+ Add action"}</button></div>
