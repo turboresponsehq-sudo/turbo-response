@@ -6,7 +6,7 @@ import { adminProcedure, router } from "../_core/trpc";
 import { getDb } from "../db";
 import { exportGoogleDocAsText } from "../googleDriveService";
 import { startGovernmentVoice, stopGovernmentVoice, getGovernmentVoicePermission } from "./governmentVoice";
-import { buildPlan, localDate } from "../../shared/governmentPriority";
+import { buildPlan, localDate, effectiveDueDate } from "../../shared/governmentPriority";
 import { GOVERNMENT_MANUAL_VERSION } from "../../shared/governmentManual";
 
 const categories = ["housing", "business", "education", "accountability"] as const;
@@ -174,10 +174,10 @@ function voiceSnapshot(workspace:Workspace,sharePlan:boolean){
     manualVersion:GOVERNMENT_MANUAL_VERSION,asOf:today,focus:focus??null,
     total:workspace.tasks.length,complete:plan.completed,waiting:plan.waiting.length,
     topPriority:top?{id:top.id,title:top.title,category:top.category,reason:plan.reason,
-      suggested:plan.suggested,stage:top.stage??"queued",dueDate:top.dueDate??null,
+      suggested:plan.suggested,nextStep:plan.nextStep,stage:top.stage??"queued",dueDate:effectiveDueDate(top)??null,
       ...(sharePlan?{detail:top.detail.slice(0,1000),source:top.url,application:top.application??null}:{})
     }:null,
-    nextTasks:ranked.slice(0,12).map(t=>({title:t.title,category:t.category,priority:t.priority??"normal",dueDate:t.dueDate??null,stage:t.stage??"queued",responsibility:t.responsibility??null})),
+    nextTasks:ranked.slice(0,12).map(t=>({title:t.title,category:t.category,priority:t.priority??"normal",dueDate:effectiveDueDate(t)??null,stage:t.stage??"queued",responsibility:t.responsibility??null})),
     projects:categories.map(category=>({category,open:pending.filter(t=>t.category===category).length})),
     details:sharePlan?{
       profile:workspace.profile,
@@ -202,7 +202,7 @@ export const governmentIntelligenceRouter = router({
     const state=await load(ctx.user.id);
     if(state.version!==input.version)throw new TRPCError({code:"CONFLICT",message:"Reload before saving."});
     if(!state.workspace.tasks.some(t=>t.id===input.id))throw new TRPCError({code:"NOT_FOUND"});
-    state.workspace.tasks=state.workspace.tasks.map(t=>t.id===input.id?{...t,application:input.application}:t);
+    state.workspace.tasks=state.workspace.tasks.map(t=>t.id===input.id?{...t,application:input.application,...(input.application.status==="denied"&&input.application.appealDeadline?{done:false}: {})}:t);
     return save(ctx.user.id,state.version,workspaceSchema.parse(state.workspace));
   }),
   voiceStop: ownerProcedure.mutation(({ctx})=>stopGovernmentVoice(ctx.user.id)),
