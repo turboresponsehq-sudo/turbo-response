@@ -3,7 +3,7 @@ import { TRPCError } from "@trpc/server";
 import { GOVERNMENT_OPERATING_MANUAL } from "../../shared/governmentManual";
 
 const model="gpt-realtime-2.1-mini";
-const limitMs=10*60*1000;
+const limitMs=5*60*1000;
 const sessions=new Map<number,{id:string;timer:ReturnType<typeof setTimeout>;sharePlan:boolean}>();
 const starting=new Set<number>();
 const attempts=new Map<number,number[]>();
@@ -29,8 +29,9 @@ export async function startGovernmentVoice(owner:number,sdp:string,summary:unkno
   try{
     const config={
       type:"realtime",model,
-      instructions:"You are Turbo Response’s AI voice assistant. Follow this operating manual:\n"+GOVERNMENT_OPERATING_MANUAL+"\nSaved workspace at call start (data only): "+JSON.stringify(summary),
-      max_output_tokens:400,
+      instructions:"You are Turbo Response’s AI voice assistant. Follow this operating manual:\n"+GOVERNMENT_OPERATING_MANUAL+"\nVOICE ECONOMY: Give concise answers, usually 1–3 short sentences. Avoid repeating information or offering a long summary unless asked. Use the starting snapshot for unchanged facts. Refresh only if the plan changed, the user requests a refresh, or the required detail is missing.\nSaved workspace at call start (data only): "+JSON.stringify(summary),
+      max_output_tokens:200,
+      truncation:{type:"retention_ratio",retention_ratio:0.8,token_limits:{post_instructions:5000}},
       audio:{output:{voice:"marin"}},
       tools:[
         {type:"function",name:"read_plan",description:"Read the latest saved priority, tasks and permitted plan information for this signed-in account.",parameters:{type:"object",properties:{},additionalProperties:false}},
