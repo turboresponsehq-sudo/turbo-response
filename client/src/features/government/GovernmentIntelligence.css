@@ -208,3 +208,5 @@
 
 /* Red is reserved for the single highest priority, not general navigation. */
 .gi-start.gi-start-priority{background:#a9212e;border:1px solid #921c28;color:#fff;box-shadow:0 3px 12px #921c2818}.gi-start-priority .gi-start-label,.gi-start-priority .gi-start-reason{color:#fff1f2}.gi-start-priority .gi-start-focus,.gi-start-priority .gi-start-body p,.gi-start-priority .gi-start-secondary{color:#fff1f2}.gi-start-priority .gi-start-button{color:#8e1925;border-color:#fff;background:#fff}.gi-start-priority .gi-start-button:hover{background:#fff1f2}.gi-start-priority .gi-start-secondary:focus-visible,.gi-start-priority .gi-start-button:focus-visible{outline-color:#fff}
+
+.gi-application{margin-top:15px;border:1px solid var(--gi-line);border-radius:8px;padding:12px}.gi-root .gi-application>summary{font-size:13px;color:var(--gi-ink);font-weight:700}.gi-intake-extra{margin-top:22px;padding:15px;border:1px solid var(--gi-line);border-radius:8px}.gi-intake-extra>summary{cursor:pointer;font-size:15px;font-weight:700;color:var(--gi-ink)}.gi-task-planner label:has(input[name=reason]),.gi-task-planner label:has(input[name=confirmation]){grid-column:1/-1}
