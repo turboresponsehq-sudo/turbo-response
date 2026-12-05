@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Mic, MicOff, X } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 
-const pages=["home","intake","context","calendar","news","housing","business","education","accountability"] as const;
+const pages=["home","intake","context","calendar","news","housing","business","education","accountability","plan"] as const;
 export type VoicePage=typeof pages[number];
 type Status="idle"|"connecting"|"live"|"ending";
 type Props={onNavigate:(page:VoicePage)=>void;onDraft:(text:string)=>boolean};
@@ -105,7 +105,7 @@ export default function GovernmentVoice({onNavigate,onDraft}:Props){
     <button className={"gi-voice-trigger"+(status==="live"?" gi-voice-live":"")} onClick={()=>{if(visible&&(status!=="idle"||needsStop))void end(true);else setVisible(v=>!v);}} aria-expanded={visible} aria-label="Talk to AI"><Mic size={18}/><span>Voice</span>{status==="live"&&<i/>}</button>
     {visible&&<section className="gi-voice-pop" aria-label="AI voice assistant">
       <div className="gi-voice-heading"><div><strong>Turbo Voice</strong><small>Talk to your AI assistant</small></div><button className="gi-voice-close" onClick={()=>{if(status!=="idle"||needsStop)void end(true);else setVisible(false);}} aria-label="Close voice"><X size={19}/></button></div>
-      <p className="gi-voice-info">{status==="idle"?"Ask about your plan. Starting shares your voice and task summary with OpenAI. Do not share passwords or private ID numbers.":"Ask what to do next, open a project, or add an update."}</p>
+      <p className="gi-voice-info">{status==="idle"?"Ask about your plan. Starting shares your voice and task summary with OpenAI. Do not share passwords or private ID numbers.":"Ask what to do next, show our plan, or add an update."}</p>
       {status==="idle"&&<label className="gi-voice-share"><input type="checkbox" checked={sharePlan} onChange={e=>setSharePlan(e.target.checked)}/><span><strong>Let AI read my plan</strong><small>Also share saved goals, task details, links and up to 3 recent updates with OpenAI for this call. Only share information you are comfortable sending.</small></span></label>}
       {caption&&<p className="gi-voice-caption" aria-live="polite">{caption}</p>}
       {error&&<p className="gi-voice-error" role="alert">{error}</p>}
