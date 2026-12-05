@@ -18,8 +18,8 @@ export default function GovernmentVoice({onNavigate,onDraft}:Props){
   const utils=trpc.useUtils();
   const start=trpc.governmentIntelligence.voiceStart.useMutation();
   const stop=trpc.governmentIntelligence.voiceStop.useMutation();
-  const callbacks=useRef({onNavigate,onDraft,start:start.mutateAsync,stop:stop.mutateAsync,readPlan:()=>utils.governmentIntelligence.voiceReadPlan.fetch()});
-  callbacks.current={onNavigate,onDraft,start:start.mutateAsync,stop:stop.mutateAsync,readPlan:()=>utils.governmentIntelligence.voiceReadPlan.fetch()};
+  const callbacks=useRef({onNavigate,onDraft,start:start.mutateAsync,stop:stop.mutateAsync,readPlan:()=>utils.governmentIntelligence.voiceReadPlan.fetch(undefined,{staleTime:0,gcTime:0})});
+  callbacks.current={onNavigate,onDraft,start:start.mutateAsync,stop:stop.mutateAsync,readPlan:()=>utils.governmentIntelligence.voiceReadPlan.fetch(undefined,{staleTime:0,gcTime:0})};
   const active=useRef<{pc?:RTCPeerConnection;stream?:MediaStream;audio?:HTMLAudioElement;cancelled:boolean;remote:boolean;timer?:number;tick?:number}|null>(null);
   const mounted=useRef(true);
   const closeLocal=(s:NonNullable<typeof active.current>)=>{
