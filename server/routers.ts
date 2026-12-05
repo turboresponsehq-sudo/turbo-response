@@ -13,6 +13,7 @@ import { missionControlRouter } from "./routers/missionControlRouter";
 import { workspacesRouter } from "./routers/workspacesRouter";
 import { aiBriefRouter } from "./routers/aiBriefRouter";
 import { aiAnalysisRouter } from "./routers/aiAnalysisRouter";
+import { governmentIntelligenceRouter } from "./routers/governmentIntelligenceRouter";
 
 
 
@@ -49,6 +50,7 @@ export const appRouter = router({
   workspaces: workspacesRouter,
   aiBrief: aiBriefRouter,
   aiAnalysis: aiAnalysisRouter,
+  governmentIntelligence: governmentIntelligenceRouter,
 });
 
 export type AppRouter = typeof appRouter;
