@@ -139,11 +139,21 @@ const starter: {category: z.infer<typeof category>; title: string; detail: strin
 ];
 
 export const governmentIntelligenceRouter = router({
-  voiceStart: ownerProcedure.input(z.object({sdp:z.string().min(10).max(50000).refine(s=>s.startsWith("v=0"))})).mutation(async ({ctx,input})=>{
+  voiceStart: ownerProcedure.input(z.object({sdp:z.string().min(10).max(50000).refine(s=>s.startsWith("v=0")),sharePlan:z.boolean().default(false)})).mutation(async ({ctx,input})=>{
     const {workspace}=await load(ctx.user.id);
     const pending=workspace.tasks.filter(t=>!t.done);
     const summary={focus:workspace.profile.goals[0]??null,total:workspace.tasks.length,complete:workspace.tasks.length-pending.length,projects:categories.map(category=>({category,open:pending.filter(t=>t.category===category).length})),actions:pending.slice(0,28).map(t=>({title:t.title,category:t.category,priority:t.priority??"normal",dueDate:t.dueDate??null,stage:t.stage??"queued",responsibility:t.responsibility??"research"}))};
-    return startGovernmentVoice(ctx.user.id,input.sdp,summary);
+    // Optional plan details are shared only after the owner explicitly chooses
+    // to include them for this voice session. No emails, files or other accounts.
+    const details=input.sharePlan?{
+      goals:workspace.profile.goals,
+      location:workspace.profile.location.slice(0,200),
+      objective:workspace.profile.objective.slice(0,1500),
+      tasks:pending.slice(0,28).map(t=>({title:t.title,detail:t.detail.slice(0,280),source:t.url.slice(0,300)})),
+      recentUpdates:workspace.notes.slice(0,3).map(n=>({date:n.createdAt,text:n.text.slice(0,500)})),
+      limits:"Saved plan only. Some details may be shortened. This is not a live search or complete account history."
+    }:undefined;
+    return startGovernmentVoice(ctx.user.id,input.sdp,{...summary,details});
   }),
   voiceStop: ownerProcedure.mutation(({ctx})=>stopGovernmentVoice(ctx.user.id)),
   get: ownerProcedure.query(async ({ctx}) => ({

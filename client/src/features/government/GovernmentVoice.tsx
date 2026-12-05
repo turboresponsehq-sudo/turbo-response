@@ -2,13 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import { Mic, MicOff, X } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 
-const pages=["home","intake","context","calendar","news","housing","business","education","accountability"] as const;
+const pages=["home","intake","context","calendar","news","housing","business","education","accountability","plan"] as const;
 export type VoicePage=typeof pages[number];
 type Status="idle"|"connecting"|"live"|"ending";
 type Props={onNavigate:(page:VoicePage)=>void;onDraft:(text:string)=>boolean};
 
 export default function GovernmentVoice({onNavigate,onDraft}:Props){
   const [visible,setVisible]=useState(false);
+  const [sharePlan,setSharePlan]=useState(false);
   const [status,setStatus]=useState<Status>("idle");
   const [error,setError]=useState("");
   const [muted,setMuted]=useState(false);
@@ -36,7 +37,7 @@ export default function GovernmentVoice({onNavigate,onDraft}:Props){
     try{
       if(s?.remote||needsStop){await callbacks.current.stop();if(mounted.current)setNeedsStop(false);}
       if(mounted.current)setStatus("idle");
-    }catch(e){if(mounted.current){setNeedsStop(true);setError(e instanceof Error?e.message:"Remote disconnect not confirmed.");setStatus("idle");setVisible(true);}}
+    }catch(e){if(mounted.current){setNeedsStop(true);setError(e instanceof Error?e.message:"Could not confirm the call ended.");setStatus("idle");setVisible(true);}}
   }
   useEffect(()=>{
     mounted.current=true;
@@ -64,7 +65,7 @@ export default function GovernmentVoice({onNavigate,onDraft}:Props){
           const data=JSON.parse(event.data);
           if(data.type==="response.output_audio_transcript.done"&&typeof data.transcript==="string")setCaption(data.transcript.slice(0,1200));
           if(data.type==="input_audio_buffer.speech_started")setCaption("Listening…");
-          if(data.type==="error"){setError("Voice encountered a session error. End and reconnect if needed.");}
+          if(data.type==="error"){setError("Something went wrong with the call. End it and try again.");}
           if(data.type==="response.done"&&data.response?.status==="completed"&&Array.isArray(data.response.output)){
             let count=0;
             for(const call of data.response.output){
@@ -74,7 +75,7 @@ export default function GovernmentVoice({onNavigate,onDraft}:Props){
                 const args=JSON.parse(call.arguments);
                 if(call.name==="navigate"&&pages.includes(args.page)){callbacks.current.onNavigate(args.page);result={ok:true,message:"Section opened."};}
                 if(call.name==="draft_context"&&typeof args.text==="string"&&args.text.trim()&&args.text.length<=4000){
-                  const ok=callbacks.current.onDraft(args.text.trim());result={ok,message:ok?"Draft placed in context form. User must tap Save context.":"Existing draft is full. Ask user to review it first."};
+                  const ok=callbacks.current.onDraft(args.text.trim());result={ok,message:ok?"Note is ready. User must tap Save update.":"Existing draft is full. Ask user to review it first."};
                 }
               }catch{}
               if(dc.readyState==="open"){dc.send(JSON.stringify({type:"conversation.item.create",item:{type:"function_call_output",call_id:call.call_id,output:JSON.stringify(result)}}));count++;}
@@ -86,9 +87,9 @@ export default function GovernmentVoice({onNavigate,onDraft}:Props){
       pc.onconnectionstatechange=()=>{if(!s.cancelled&&(pc.connectionState==="failed"||pc.connectionState==="closed")){setError("Voice connection ended.");void end();}};
       const offer=await pc.createOffer();await pc.setLocalDescription(offer);
       if(s.cancelled)return;
-      const result=await callbacks.current.start({sdp:offer.sdp??""});s.remote=true;
+      const result=await callbacks.current.start({sdp:offer.sdp??"",sharePlan});s.remote=true;
       if(s.cancelled){await callbacks.current.stop().catch(()=>{});return;}
-      s.timer=window.setTimeout(()=>{if(active.current===s){setCaption("Session limit reached.");void end();}},result.limitSeconds*1000);
+      s.timer=window.setTimeout(()=>{if(active.current===s){setCaption("Time is up for this call.");void end();}},result.limitSeconds*1000);
       const deadline=Date.now()+result.limitSeconds*1000;
       s.tick=window.setInterval(()=>setRemaining(Math.max(0,Math.ceil((deadline-Date.now())/1000))),1000);
       await pc.setRemoteDescription({type:"answer",sdp:result.sdp});
@@ -101,10 +102,11 @@ export default function GovernmentVoice({onNavigate,onDraft}:Props){
     const next=!muted;active.current?.stream?.getAudioTracks().forEach(t=>{t.enabled=!next;});setMuted(next);
   }
   return <div className="gi-voice">
-    <button className={"gi-voice-trigger"+(status==="live"?" gi-voice-live":"")} onClick={()=>{if(visible&&(status!=="idle"||needsStop))void end(true);else setVisible(v=>!v);}} aria-expanded={visible} aria-label="Open AI voice assistant"><Mic size={18}/><span>Voice</span>{status==="live"&&<i/>}</button>
+    <button className={"gi-voice-trigger"+(status==="live"?" gi-voice-live":"")} onClick={()=>{if(visible&&(status!=="idle"||needsStop))void end(true);else setVisible(v=>!v);}} aria-expanded={visible} aria-label="Talk to AI"><Mic size={18}/><span>Voice</span>{status==="live"&&<i/>}</button>
     {visible&&<section className="gi-voice-pop" aria-label="AI voice assistant">
-      <div className="gi-voice-heading"><div><strong>Turbo Voice</strong><small>AI workspace assistant</small></div><button className="gi-voice-close" onClick={()=>{if(status!=="idle"||needsStop)void end(true);else setVisible(false);}} aria-label="Close voice"><X size={19}/></button></div>
-      <p className="gi-voice-info">{status==="idle"?"Talk to your workspace. Starting shares microphone audio and a limited task summary with OpenAI. Avoid sensitive identifiers.":"You can open projects, ask about priorities, or draft context."}</p>
+      <div className="gi-voice-heading"><div><strong>Turbo Voice</strong><small>Talk to your AI assistant</small></div><button className="gi-voice-close" onClick={()=>{if(status!=="idle"||needsStop)void end(true);else setVisible(false);}} aria-label="Close voice"><X size={19}/></button></div>
+      <p className="gi-voice-info">{status==="idle"?"Ask about your plan. Starting shares your voice and task summary with OpenAI. Do not share passwords or private ID numbers.":"Ask what to do next, show our plan, or add an update."}</p>
+      {status==="idle"&&<label className="gi-voice-share"><input type="checkbox" checked={sharePlan} onChange={e=>setSharePlan(e.target.checked)}/><span><strong>Let AI read my plan</strong><small>Also share saved goals, task details, links and up to 3 recent updates with OpenAI for this call. Only share information you are comfortable sending.</small></span></label>}
       {caption&&<p className="gi-voice-caption" aria-live="polite">{caption}</p>}
       {error&&<p className="gi-voice-error" role="alert">{error}</p>}
       <div className="gi-voice-actions">
@@ -113,7 +115,7 @@ export default function GovernmentVoice({onNavigate,onDraft}:Props){
       </div>
       {status==="connecting"&&<p className="gi-sub" role="status">Connecting to OpenAI…</p>}
       {status==="live"&&<button className="gi-text-button" onClick={()=>void active.current?.audio?.play().catch(()=>{})}>Enable audio</button>}
-      <p className="gi-voice-foot">3-minute pilot sessions · No automatic submissions or saved notes.</p>
+      <p className="gi-voice-foot">Calls last up to 3 minutes. AI cannot send applications or save notes without you.</p>
     </section>}
   </div>;
 }
