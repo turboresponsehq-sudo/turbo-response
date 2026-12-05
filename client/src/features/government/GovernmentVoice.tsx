@@ -43,7 +43,7 @@ export default function GovernmentVoice({onNavigate,onDraft}:Props){
     return()=>{mounted.current=false;const s=active.current;if(s){closeLocal(s);active.current=null;if(s.remote)void callbacks.current.stop().catch(()=>{});}};
   },[]);
   async function begin(){
-    if(active.current||status!=="idle"||needsStop)return;
+    if(active.current||status!=="idle"||needsStop||start.isPending)return;
     setError("");setCaption("");setMuted(false);setRemaining(180);
     if(!navigator.mediaDevices?.getUserMedia||typeof RTCPeerConnection==="undefined"){setError("This browser does not support microphone voice. Try Chrome or another modern browser.");return;}
     const s:NonNullable<typeof active.current>={cancelled:false,remote:false};active.current=s;setStatus("connecting");
@@ -101,14 +101,14 @@ export default function GovernmentVoice({onNavigate,onDraft}:Props){
     const next=!muted;active.current?.stream?.getAudioTracks().forEach(t=>{t.enabled=!next;});setMuted(next);
   }
   return <div className="gi-voice">
-    <button className={"gi-voice-trigger"+(status==="live"?" gi-voice-live":"")} onClick={()=>setVisible(v=>!v)} aria-expanded={visible} aria-label="Open AI voice assistant"><Mic size={18}/><span>Voice</span>{status==="live"&&<i/>}</button>
+    <button className={"gi-voice-trigger"+(status==="live"?" gi-voice-live":"")} onClick={()=>{if(visible&&(status!=="idle"||needsStop))void end(true);else setVisible(v=>!v);}} aria-expanded={visible} aria-label="Open AI voice assistant"><Mic size={18}/><span>Voice</span>{status==="live"&&<i/>}</button>
     {visible&&<section className="gi-voice-pop" aria-label="AI voice assistant">
       <div className="gi-voice-heading"><div><strong>Turbo Voice</strong><small>AI workspace assistant</small></div><button className="gi-voice-close" onClick={()=>{if(status!=="idle"||needsStop)void end(true);else setVisible(false);}} aria-label="Close voice"><X size={19}/></button></div>
       <p className="gi-voice-info">{status==="idle"?"Talk to your workspace. Starting shares microphone audio and a limited task summary with OpenAI. Avoid sensitive identifiers.":"You can open projects, ask about priorities, or draft context."}</p>
       {caption&&<p className="gi-voice-caption" aria-live="polite">{caption}</p>}
       {error&&<p className="gi-voice-error" role="alert">{error}</p>}
       <div className="gi-voice-actions">
-        {status==="idle"&&!needsStop?<button className="gi-button" onClick={()=>void begin()}><Mic size={16}/> Start voice</button>:<button className="gi-secondary" disabled={status==="ending"} onClick={()=>void end()}>{status==="connecting"?"Cancel":status==="ending"?"Ending…":"End voice"}</button>}
+        {status==="idle"&&!needsStop?<button className="gi-button" disabled={start.isPending} onClick={()=>void begin()}><Mic size={16}/> Start voice</button>:<button className="gi-secondary" disabled={status==="ending"} onClick={()=>void end()}>{status==="connecting"?"Cancel":status==="ending"?"Ending…":"End voice"}</button>}
         {status==="live"&&<><button className="gi-secondary" onClick={mute}>{muted?<MicOff size={15}/>:<Mic size={15}/>} {muted?"Unmute":"Mute"}</button><span className="gi-voice-time">{Math.floor(remaining/60)}:{String(remaining%60).padStart(2,"0")}</span></>}
       </div>
       {status==="connecting"&&<p className="gi-sub" role="status">Connecting to OpenAI…</p>}
