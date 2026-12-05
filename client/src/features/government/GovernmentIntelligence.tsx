@@ -55,7 +55,7 @@ export default function GovernmentIntelligence() {
     if(openTask){
       const item=document.getElementById("gi-task-"+openTask) as HTMLDetailsElement|null;
       if(item){item.open=true;item.scrollIntoView({block:"nearest"});}
-    }else window.scrollTo({top:0,behavior:"instant"});
+    }else window.scrollTo({top:0,behavior:"auto"});
   },[view,active,openTask]);
 
   const current=categories.find(c=>c.id===active)!;
@@ -92,7 +92,7 @@ export default function GovernmentIntelligence() {
           {!state.workspace.imported&&state.sourceConfigured&&<div className="gi-status"><span>Load your saved assistance plan.</span><button className="gi-button" disabled={busy} onClick={()=>importPlan.mutate()}>{importPlan.isPending?"Importing…":"Import plan"}</button></div>}
           <section className="gi-start">
             <div className="gi-start-top"><span className="gi-start-label"><ClipboardList size={15}/> START HERE</span><span className="gi-start-focus">Focus: {focusLabel}</span></div>
-            {plan.first?<><div className="gi-start-body"><div><p className="gi-start-reason">{priorityReason(plan.first,today)|| (plan.suggested?"Suggested for review":"Your next action")}</p><h3>{plan.first.title}</h3><p>{plan.suggested?"Confirm this research lead before deciding what to do.":"Review the instructions and complete your assigned action."}</p></div><button className="gi-start-button" onClick={()=>choose(plan.first!.category,plan.first!.id)}>Open action <ChevronRight size={16}/></button></div></>:<div className="gi-start-body"><div><h3>{tasks.length?"No new actions ready":"Complete your intake"}</h3><p>{plan.waiting.length?"Check the projects waiting for a response.":"Update your goals or share new context."}</p></div><button className="gi-start-button" onClick={openIntake}>My intake <ChevronRight size={16}/></button></div>}
+            {plan.first?<><div className="gi-start-body"><div><p className="gi-start-reason">{priorityReason(plan.first,today)|| (plan.suggested?"Suggested for review":"Your next action")}</p><h3>{plan.first.title}</h3><p>{plan.suggested?"Confirm this research lead before deciding what to do.":"Review the instructions and complete your assigned action."}</p></div><div className="gi-start-actions"><button className="gi-start-button" onClick={()=>choose(plan.first!.category,plan.first!.id)}>Open action <ChevronRight size={16}/></button>{plan.suggested&&<button className="gi-start-secondary" disabled={busy} onClick={()=>{const t=plan.first!;setTaskPlan.mutate({id:t.id,version:state.version,responsibility:"client",priority:"high",stage:"queued",dueDate:t.dueDate??null});}}>Make this my priority</button>}</div></div></>:<div className="gi-start-body"><div><h3>{tasks.length?"No new actions ready":"Complete your intake"}</h3><p>{plan.waiting.length?"Check the projects waiting for a response.":"Update your goals or share new context."}</p></div><button className="gi-start-button" onClick={openIntake}>My intake <ChevronRight size={16}/></button></div>}
           </section>
           <div className="gi-responsibility-grid">
             <section className="gi-panel gi-lane">
@@ -101,7 +101,7 @@ export default function GovernmentIntelligence() {
               {plan.client.length>3&&<p className="gi-sub">Open your projects to see all assigned actions.</p>}
             </section>
             <section className="gi-panel gi-lane">
-              <div className="gi-panel-heading"><h2>Research & verification</h2><span className="gi-lane-count">{plan.research.length}</span></div>
+              <div className="gi-panel-heading"><h2>Turbo Response research queue</h2><span className="gi-lane-count">{plan.research.length}</span></div>
               {plan.research.length?plan.research.slice(0,2).map(actionRow):<p className="gi-empty gi-lane-empty">No open research items.</p>}
               <p className="gi-sub">{plan.waiting.length?plan.waiting.length+" waiting for a response. ":""}Queued items have not necessarily been researched.</p>
             </section>
