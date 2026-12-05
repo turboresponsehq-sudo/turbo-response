@@ -321,7 +321,7 @@ function App() {
           <TooltipProvider>
             <Toaster />
             <Router />
-            {!isCreatorChatPath && <FloatingChatWidget />}
+            {!isCreatorChatPath && !/^\/admin\/government-intelligence\/?$/.test(location) && <FloatingChatWidget />}
           </TooltipProvider>
         </ThemeProvider>
       </AdminAuthProvider>
