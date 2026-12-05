@@ -35,6 +35,7 @@ export function usePolicyNews(enabled:boolean){
   const [status,setStatus]=useState<"loading"|"live"|"unavailable">("loading");
   const [checked,setChecked]=useState("");
   const [revision,setRevision]=useState(0);
+  useEffect(()=>{if(!enabled)return;const interval=window.setInterval(()=>setRevision(x=>x+1),30*60*1000);return ()=>window.clearInterval(interval);},[enabled]);
   useEffect(()=>{
     if(!enabled)return;
     const controller=new AbortController();
@@ -53,7 +54,7 @@ export function usePolicyNews(enabled:boolean){
         return [{id:String(x.document_number),title:x.title,date:x.publication_date,source:Array.isArray(x.agency_names)?String(x.agency_names[0]||"Federal Register"):"Federal Register",url:x.html_url,type:String(x.type||"Notice")}];
       });
       if(!controller.signal.aborted){setItems(parsed);setStatus("live");setChecked(new Date().toLocaleString());}
-    }).catch(()=>{setStatus("unavailable");}).finally(()=>window.clearTimeout(timer));
+    }).catch(()=>{if(!controller.signal.aborted)setStatus("unavailable");else if(enabled)setStatus("unavailable");}).finally(()=>window.clearTimeout(timer));
     return ()=>{window.clearTimeout(timer);controller.abort();};
   },[enabled,revision]);
   return {items:[...stateNews,...items].sort((a,b)=>b.date.localeCompare(a.date)),status,checked,refresh:()=>setRevision(x=>x+1)};
@@ -64,7 +65,7 @@ export function GovernmentCalendar({tasks,onTask}:{tasks:Deadline[];onTask:(id:s
   const [month,setMonth]=useState(()=>{const d=new Date();return new Date(d.getFullYear(),d.getMonth(),1);});
   const [selected,setSelected]=useState<string|null>(null);
   const today=localDate();
-  const events=useMemo(()=>[...milestones,...tasks.filter(t=>!t.done&&t.dueDate).map(t=>({id:"task-"+t.id,date:t.dueDate!,title:t.title,level:"My deadlines" as const,purpose:"Your saved action deadline.",impact:"Open the project to review or update the action.",status:"User-entered date"}))].sort((a,b)=>a.date.localeCompare(b.date)),[tasks]);
+  const events=useMemo<Event[]>(()=>[...milestones,...tasks.filter(t=>!t.done&&t.dueDate).map((t):Event=>({id:"task-"+t.id,date:t.dueDate!,title:t.title,level:"My deadlines" as const,purpose:"Your saved action deadline.",impact:"Open the project to review or update the action.",status:"User-entered date"}))].sort((a,b)=>a.date.localeCompare(b.date)),[tasks]);
   const filtered=events.filter(e=>filter==="All"||e.level===filter);
   const ym=localDate(month).slice(0,7),days=new Date(month.getFullYear(),month.getMonth()+1,0).getDate();
   const shown=selected?filtered.filter(e=>e.date===selected):filtered.filter(e=>e.date>=today);
