@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Mic, MicOff, X } from "lucide-react";
 import { trpc } from "@/lib/trpc";
+import { estimateVoiceResponseUsd, VOICE_SOFT_CALL_LIMIT_USD, VOICE_MAX_RESPONSES } from "../../../../shared/governmentVoiceUsage";
 
 const sharingKey="gi_voice_plan_preference_v1";
 function savedSharing():boolean|null{try{const v=localStorage.getItem(sharingKey);return v==="plan"?true:v==="summary"?false:null;}catch{return null;}}
@@ -17,17 +18,20 @@ export default function GovernmentVoice({onNavigate,onDraft}:Props){
   const [muted,setMuted]=useState(false);
   const [caption,setCaption]=useState("");
   const [needsStop,setNeedsStop]=useState(false);
+  const [estimatedCost,setEstimatedCost]=useState(0);
   const utils=trpc.useUtils();
   const start=trpc.governmentIntelligence.voiceStart.useMutation();
   const stop=trpc.governmentIntelligence.voiceStop.useMutation();
-  const callbacks=useRef({onNavigate,onDraft,start:start.mutateAsync,stop:stop.mutateAsync,readPlan:()=>utils.governmentIntelligence.voiceReadPlan.fetch(undefined,{staleTime:0,gcTime:0})});
-  callbacks.current={onNavigate,onDraft,start:start.mutateAsync,stop:stop.mutateAsync,readPlan:()=>utils.governmentIntelligence.voiceReadPlan.fetch(undefined,{staleTime:0,gcTime:0})};
-  const active=useRef<{pc?:RTCPeerConnection;stream?:MediaStream;audio?:HTMLAudioElement;cancelled:boolean;remote:boolean;timer?:number;tick?:number}|null>(null);
+  const callbacks=useRef({onNavigate,onDraft,start:start.mutateAsync,stop:stop.mutateAsync,readPlan:(query?:string)=>utils.governmentIntelligence.voiceReadPlan.fetch(query?{query}:undefined,{staleTime:0,gcTime:0})});
+  callbacks.current={onNavigate,onDraft,start:start.mutateAsync,stop:stop.mutateAsync,readPlan:(query?:string)=>utils.governmentIntelligence.voiceReadPlan.fetch(query?{query}:undefined,{staleTime:0,gcTime:0})};
+  const active=useRef<{pc?:RTCPeerConnection;stream?:MediaStream;audio?:HTMLAudioElement;cancelled:boolean;remote:boolean;timer?:number;tick?:number;idle?:number;disconnect?:number;cost:number;responses:number}|null>(null);
   const mounted=useRef(true);
   const closeLocal=(s:NonNullable<typeof active.current>)=>{
     s.cancelled=true;
     if(s.timer)window.clearTimeout(s.timer);
     if(s.tick)window.clearInterval(s.tick);
+    if(s.idle)window.clearTimeout(s.idle);
+    if(s.disconnect)window.clearTimeout(s.disconnect);
     s.stream?.getTracks().forEach(t=>t.stop());
     if(s.pc){s.pc.onconnectionstatechange=null;s.pc.ontrack=null;s.pc.close();}
     if(s.audio){s.audio.pause();s.audio.srcObject=null;}
@@ -47,9 +51,9 @@ export default function GovernmentVoice({onNavigate,onDraft}:Props){
   },[]);
   async function begin(usePlan:boolean){
     if(active.current||status!=="idle"||needsStop||start.isPending)return;
-    setVisible(true);setError("");setCaption("");setMuted(false);
+    setVisible(true);setError("");setCaption("");setMuted(false);setEstimatedCost(0);
     if(!navigator.mediaDevices?.getUserMedia||typeof RTCPeerConnection==="undefined"){setError("This browser does not support microphone voice. Try Chrome or another modern browser.");return;}
-    const s:NonNullable<typeof active.current>={cancelled:false,remote:false};active.current=s;setStatus("connecting");
+    const s:NonNullable<typeof active.current>={cancelled:false,remote:false,cost:0,responses:0};active.current=s;setStatus("connecting");
     try{
       const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
       if(s.cancelled){stream.getTracks().forEach(t=>t.stop());return;}
@@ -60,11 +64,19 @@ export default function GovernmentVoice({onNavigate,onDraft}:Props){
       stream.getTracks().forEach(track=>pc.addTrack(track,stream));
       const dc=pc.createDataChannel("oai-events");
       const handled=new Set<string>();
-      dc.onopen=()=>{if(s.cancelled)return;setStatus("live");setCaption("Listening. Ask what to do first or what changed.");};
+      const metered=new Set<string>();
+      const armIdle=()=>{if(s.idle)window.clearTimeout(s.idle);s.idle=window.setTimeout(()=>{if(active.current===s){setCaption("Voice ended after inactivity. Tap Voice to resume.");void end();}},60000);};
+      dc.onopen=()=>{if(s.cancelled)return;setStatus("live");setCaption("Listening. Ask what to do first or what changed.");armIdle();};
       dc.onmessage=async event=>{
         if(s.cancelled||active.current!==s)return;
         try{
           const data=JSON.parse(event.data);
+          if(data.type==="input_audio_buffer.speech_started"||data.type==="input_audio_buffer.speech_stopped"||data.type==="response.created"||data.type==="response.done")armIdle();
+          if(data.type==="response.done"&&data.response?.id&&!metered.has(data.response.id)){
+            metered.add(data.response.id);s.responses++;
+            if(data.response.usage){s.cost+=estimateVoiceResponseUsd(data.response.usage);setEstimatedCost(s.cost);}
+            if(s.cost>=VOICE_SOFT_CALL_LIMIT_USD||s.responses>=VOICE_MAX_RESPONSES){setCaption("Voice paused to protect API usage. Tap Voice to start a fresh call.");void end();return;}
+          }
           if(data.type==="response.output_audio_transcript.done"&&typeof data.transcript==="string")setCaption(data.transcript.slice(0,1200));
           if(data.type==="input_audio_buffer.speech_started")setCaption("Listening…");
           if(data.type==="error"){setError("Something went wrong with the call. End it and try again.");}
@@ -75,7 +87,7 @@ export default function GovernmentVoice({onNavigate,onDraft}:Props){
               handled.add(call.call_id);let result:unknown={ok:false,message:"Unsupported action."};
               try{
                 const args=JSON.parse(call.arguments);
-                if(call.name==="read_plan"){try{result={ok:true,plan:await callbacks.current.readPlan()};}catch{result={ok:false,message:"Could not read the latest saved plan. Use the starting information and explain that it may be out of date."};}}
+                if(call.name==="read_plan"){try{result={ok:true,plan:await callbacks.current.readPlan(typeof args.query==="string"?args.query.trim().slice(0,160)||undefined:undefined)};}catch{result={ok:false,message:"Could not read the latest saved plan. Use the starting information and explain that it may be out of date."};}}
                 if(call.name==="navigate"&&pages.includes(args.page)){callbacks.current.onNavigate(args.page);result={ok:true,message:"Section opened."};}
                 if(call.name==="draft_context"&&typeof args.text==="string"&&args.text.trim()&&args.text.length<=4000){
                   const ok=callbacks.current.onDraft(args.text.trim());result={ok,message:ok?"Note is ready. User must tap Save update.":"Existing draft is full. Ask user to review it first."};
@@ -87,7 +99,8 @@ export default function GovernmentVoice({onNavigate,onDraft}:Props){
           }
         }catch{}
       };
-      pc.onconnectionstatechange=()=>{if(!s.cancelled&&(pc.connectionState==="failed"||pc.connectionState==="closed")){setError("Voice connection ended.");void end();}};
+      dc.onclose=()=>{if(!s.cancelled&&active.current===s){setCaption("Voice connection closed.");void end();}};
+      pc.onconnectionstatechange=()=>{if(s.cancelled)return;if(s.disconnect)window.clearTimeout(s.disconnect);if(pc.connectionState==="failed"||pc.connectionState==="closed"){setError("Voice connection ended.");void end();}else if(pc.connectionState==="disconnected"){s.disconnect=window.setTimeout(()=>{if(active.current===s&&pc.connectionState==="disconnected")void end();},8000);}};
       const offer=await pc.createOffer();await pc.setLocalDescription(offer);
       if(s.cancelled)return;
       const result=await callbacks.current.start({sdp:offer.sdp??"",sharePlan:usePlan});s.remote=true;
@@ -122,7 +135,8 @@ export default function GovernmentVoice({onNavigate,onDraft}:Props){
       {status==="connecting"&&<p className="gi-sub" role="status">Connecting to OpenAI…</p>}
       {status==="live"&&<button className="gi-text-button" onClick={()=>void active.current?.audio?.play().catch(()=>{})}>Enable audio</button>}
       {sharePlan!==null&&<p className="gi-voice-foot">AI access: {sharePlan?"Saved plan":"Task summary only"}. {status==="idle"&&!needsStop&&<button className="gi-text-button" onClick={changeSharing}>Change</button>}</p>}
-      <p className="gi-voice-foot">Voice uses OpenAI. Avoid private ID numbers and passwords. Calls have a 10-minute safety limit.</p>
+      <p className="gi-voice-foot">Estimated call usage: ${estimatedCost.toFixed(3)}. Not an invoice.</p>
+      <p className="gi-voice-foot">Voice uses OpenAI. Avoid private ID numbers and passwords. Economy mode: automatic idle disconnect, a 5-minute maximum and an estimated $0.20 per-call stopping threshold.</p>
     </section>}
   </div>;
 }

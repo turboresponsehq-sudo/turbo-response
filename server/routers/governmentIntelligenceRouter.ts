@@ -202,13 +202,16 @@ function applicationBrief(application:Workspace["tasks"][number]["application"])
   const {confirmation,reason,...rest}=application;
   return {...rest,reason:reason?.slice(0,300)};
 }
-function voiceSnapshot(workspace:Workspace,sharePlan:boolean){
+function voiceSnapshot(workspace:Workspace,sharePlan:boolean,query?:string){
   const pending=workspace.tasks.filter(t=>!t.done);
   const today=localDate();
   const focus=workspace.profile.goals[0];
   const plan=buildPlan(workspace.tasks,focus,today);
   const ranked=[...plan.client,...plan.research].filter(t=>t.id!==plan.first?.id);
   const top=plan.first;
+  // Keep initial context small. Retrieve particular saved program details only on demand.
+  const terms=(query||"").toLowerCase().split(/[^a-z0-9]+/).filter(t=>t.length>=3&&!['the','and','for','what','about','tell','program','show','with'].includes(t));
+  const relevant=query?workspace.tasks.map(t=>({t,score:terms.reduce((n,word)=>n+(t.title.toLowerCase().includes(word)?5:0)+(t.category===word?3:0)+(t.detail.toLowerCase().includes(word)?1:0),0)})).filter(x=>x.score>0).sort((a,b)=>b.score-a.score).slice(0,4).map(x=>x.t):[];
   return {
     manualVersion:GOVERNMENT_MANUAL_VERSION,asOf:today,focus:focus??null,
     total:workspace.tasks.length,complete:plan.completed,waiting:plan.waiting.length,
@@ -219,10 +222,10 @@ function voiceSnapshot(workspace:Workspace,sharePlan:boolean){
     nextTasks:ranked.slice(0,12).map(t=>({title:t.title,category:t.category,priority:t.priority??"normal",dueDate:effectiveDueDate(t)??null,stage:t.stage??"queued",responsibility:t.responsibility??null})),
     projects:categories.map(category=>({category,open:pending.filter(t=>t.category===category).length})),
     details:sharePlan?{
-      profile:workspace.profile,
-      tasks:pending.slice(0,28).map(t=>({title:t.title,detail:t.detail.slice(0,350),source:t.url.slice(0,400),application:applicationBrief(t.application),references:publicProgramReferences(t.title)})),
-      recentUpdates:workspace.notes.slice(0,3).map(n=>({date:n.createdAt,text:n.text.slice(0,500)})),
-      limits:"Saved user information and research leads, not verified eligibility. Some details shortened. No live web or mailbox access."
+      profile:{location:workspace.profile.location,goals:workspace.profile.goals,objective:workspace.profile.objective.slice(0,650),intake:workspace.profile.intake},
+      ...(query?{lookup:query,matchingTasks:relevant.map(t=>({title:t.title,category:t.category,done:t.done,detail:t.detail.slice(0,650),source:t.url.slice(0,400),application:applicationBrief(t.application),references:publicProgramReferences(t.title)}))}:{}),
+      recentUpdates:workspace.notes.slice(0,2).map(n=>({date:n.createdAt,text:n.text.slice(0,220)})),
+      limits:"Saved facts and research leads only. Use read_plan with specific program or topic to retrieve up to four matching records (including completed tasks). No live web or mailbox access."
     }:undefined
   };
 }
@@ -347,11 +350,11 @@ export const governmentIntelligenceRouter = router({
     if(ctx.ownerId<0)throw new TRPCError({code:"FORBIDDEN",message:"Client voice access is not enabled yet."});
     return startGovernmentVoice(ctx.ownerId,input.sdp,voiceSnapshot(workspace,input.sharePlan),input.sharePlan);
   }),
-  voiceReadPlan:ownerProcedure.query(async ({ctx})=>{
+  voiceReadPlan:ownerProcedure.input(z.object({query:z.string().trim().max(160).optional()}).optional()).query(async ({ctx,input})=>{
     const permission=getGovernmentVoicePermission(ctx.ownerId);
     if(permission===undefined)throw new TRPCError({code:"PRECONDITION_FAILED",message:"Start a voice call first."});
     const {workspace}=await load(ctx.ownerId);
-    return voiceSnapshot(workspace,permission);
+    return voiceSnapshot(workspace,permission,input?.query);
   }),
   saveApplication:ownerProcedure.input(z.object({id:z.string().max(80),version:z.number().int().nonnegative(),application:applicationSchema})).mutation(async ({ctx,input})=>{
     const state=await load(ctx.ownerId);

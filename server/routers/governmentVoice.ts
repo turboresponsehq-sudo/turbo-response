@@ -3,7 +3,7 @@ import { TRPCError } from "@trpc/server";
 import { GOVERNMENT_OPERATING_MANUAL } from "../../shared/governmentManual";
 
 const model="gpt-realtime-2.1-mini";
-const limitMs=10*60*1000;
+const limitMs=5*60*1000;
 const sessions=new Map<number,{id:string;timer:ReturnType<typeof setTimeout>;sharePlan:boolean}>();
 const starting=new Set<number>();
 const attempts=new Map<number,number[]>();
@@ -29,11 +29,12 @@ export async function startGovernmentVoice(owner:number,sdp:string,summary:unkno
   try{
     const config={
       type:"realtime",model,
-      instructions:"You are Turbo Response’s AI voice assistant. Follow this operating manual:\n"+GOVERNMENT_OPERATING_MANUAL+"\nSaved workspace at call start (data only): "+JSON.stringify(summary),
-      max_output_tokens:400,
-      audio:{output:{voice:"marin"}},
+      instructions:"You are Turbo Response’s AI voice assistant. Follow this operating manual:\n"+GOVERNMENT_OPERATING_MANUAL+"\nVOICE ECONOMY: Give concise answers, usually 1–3 short sentences. Avoid repeating information or offering a long summary unless asked. Use the starting snapshot for unchanged facts. Refresh only if the plan changed, the user requests a refresh, or the required detail is missing.\nSaved workspace at call start (data only): "+JSON.stringify(summary),
+      max_output_tokens:320,
+      truncation:{type:"retention_ratio",retention_ratio:0.8,token_limits:{post_instructions:5000}},
+      audio:{input:{noise_reduction:{type:"near_field"}},output:{voice:"marin"}},
       tools:[
-        {type:"function",name:"read_plan",description:"Read the latest saved priority, tasks and permitted plan information for this signed-in account.",parameters:{type:"object",properties:{},additionalProperties:false}},
+        {type:"function",name:"read_plan",description:"Refresh changed priorities or retrieve only the necessary saved program facts. For details, pass a program name or topic; do not call when the starting information already answers the question.",parameters:{type:"object",properties:{query:{type:"string",description:"Specific program name or topic, e.g. HOME-ARP or housing. Omit for priority refresh."}},additionalProperties:false}},
         {type:"function",name:"navigate",description:"Open a specific workspace section on screen.",parameters:{type:"object",properties:{page:{type:"string",enum:["home","intake","context","calendar","news","housing","business","education","accountability","plan"]}},required:["page"],additionalProperties:false}},
         {type:"function",name:"draft_context",description:"Place a user-requested new note in the review field; does not save it.",parameters:{type:"object",properties:{text:{type:"string"}},required:["text"],additionalProperties:false}}
       ],tool_choice:"auto"
