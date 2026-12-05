@@ -39,6 +39,7 @@ export function usePolicyNews(enabled:boolean){
   useEffect(()=>{
     if(!enabled)return;
     const controller=new AbortController();
+    let disposed=false;
     const timer=window.setTimeout(()=>controller.abort(),12000);
     setStatus("loading");
     // Public request only. No client data, session token or credentials are sent.
@@ -53,9 +54,9 @@ export function usePolicyNews(enabled:boolean){
         if(typeof x.title!=="string"||typeof x.html_url!=="string"||!/^https:\/\/www\.federalregister\.gov\/documents\//.test(x.html_url)||!/^\d{4}-\d{2}-\d{2}$/.test(x.publication_date))return [];
         return [{id:String(x.document_number),title:x.title,date:x.publication_date,source:Array.isArray(x.agency_names)?String(x.agency_names[0]||"Federal Register"):"Federal Register",url:x.html_url,type:String(x.type||"Notice")}];
       });
-      if(!controller.signal.aborted){setItems(parsed);setStatus("live");setChecked(new Date().toLocaleString());}
-    }).catch(()=>{if(!controller.signal.aborted)setStatus("unavailable");else if(enabled)setStatus("unavailable");}).finally(()=>window.clearTimeout(timer));
-    return ()=>{window.clearTimeout(timer);controller.abort();};
+      if(!disposed&&!controller.signal.aborted){setItems(parsed);setStatus("live");setChecked(new Date().toLocaleString());}
+    }).catch(()=>{if(!disposed)setStatus("unavailable");}).finally(()=>window.clearTimeout(timer));
+    return ()=>{disposed=true;window.clearTimeout(timer);controller.abort();};
   },[enabled,revision]);
   return {items:[...stateNews,...items].sort((a,b)=>b.date.localeCompare(a.date)),status,checked,refresh:()=>setRevision(x=>x+1)};
 }
@@ -86,7 +87,7 @@ export function GovernmentNews({feed}:{feed:ReturnType<typeof usePolicyNews>}){
   const items=feed.items.filter(n=>filter==="All"||(filter==="Georgia"?n.source==="Georgia DCA":n.source!=="Georgia DCA"));
   return <section className="gi-panel gi-civic-panel"><div className="gi-panel-heading"><div><h2>Policy news</h2><p className="gi-sub">Agency updates, notices and rule changes.</p></div><Newspaper size={24}/></div>
     <div className="gi-filters">{["All","Georgia","Federal"].map(f=><button key={f} aria-pressed={filter===f} onClick={()=>setFilter(f)}>{f}</button>)}</div>
-    <div className="gi-feed-status"><span>{feed.status==="live"?"Federal feed loaded · "+feed.checked:feed.status==="loading"?"Loading federal notices…":"Federal feed unavailable. Showing saved Georgia notices."}</span><button className="gi-text-button" onClick={feed.refresh}>Refresh</button></div>
+    <div className="gi-feed-status"><span>{feed.status==="live"?"Federal feed loaded · "+feed.checked:feed.status==="loading"?"Loading federal notices…":"Federal feed unavailable. Showing saved notices and any previous results."}</span><button className="gi-text-button" onClick={feed.refresh}>Refresh</button></div>
     {items.map(n=><article className="gi-news-row" key={n.id}><div className="gi-sub">{formatDate(n.date)} · {n.source} · {n.type}</div><a href={n.url} target="_blank" rel="noopener noreferrer">{n.title} <ArrowUpRight size={14}/></a>{n.summary&&<p>{n.summary}</p>}</article>)}
     {!items.length&&<p className="gi-empty">No notices available for this filter.</p>}
     <p className="gi-sub">Georgia notices are a dated curated snapshot; federal notices refresh when the workspace opens. A notice is not a confirmed benefit or eligibility decision.</p>
