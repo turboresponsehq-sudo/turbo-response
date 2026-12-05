@@ -72,6 +72,18 @@ async function startServer() {
     console.error("[Creator Portal] RIYZE workspace setup failed", error);
   }
   const app = express();
+  // Private government pages must not retain stale HTML or send referrers.
+  app.use((req,res,next)=>{
+    const requestPath=req.path;
+    if (/^\/(?:admin\/government-intelligence|government-access)\/?$/.test(requestPath)) {
+      res.setHeader("Cache-Control","private, no-store, max-age=0");
+      res.setHeader("Referrer-Policy","no-referrer");
+      res.setHeader("X-Robots-Tag","noindex, nofollow, noarchive");
+    }
+    if(requestPath.startsWith("/api/trpc/governmentIntelligence."))res.setHeader("Cache-Control","private, no-store");
+    next();
+  });
+
   const amaniOrigins = (process.env.AMANI_ALLOWED_ORIGINS || "")
     .split(",")
     .map((origin) => origin.trim())
@@ -625,6 +637,15 @@ async function startServer() {
     })
   );
   
+  // Never serve the frontend HTML for an unmatched government API request.
+  app.use((req,res,next)=>{
+    if(req.path.startsWith("/api/trpc/governmentIntelligence.")){
+      res.status(404).json({error:{message:"Government workspace API route not found. Refresh the page and try again."}});
+      return;
+    }
+    next();
+  });
+
   // Health check endpoint
   app.get("/api/health", (req, res) => {
     res.json({ status: "ok", timestamp: new Date().toISOString() });
