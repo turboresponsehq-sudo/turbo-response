@@ -35,6 +35,16 @@ export function priorityReason(task:PlanningTask,today:string) {
   return "";
 }
 
+export function nextStepFor(task:PlanningTask){
+  switch(task.application?.status){
+    case "denied": return task.application.appealDeadline?"Check the denial letter and protect your appeal deadline.":"Get the written reason and check which appeal rights apply.";
+    case "applied": case "waiting": return "Watch your mail and email. Save the agency's reply and any due dates.";
+    case "appealed": return "Keep proof of the appeal and watch for the next notice.";
+    case "approved": return "Check the approval terms and any next steps.";
+    case "closed": return "Review why this was closed before taking further action.";
+    default: return "Check the program rules and application requirements before applying.";
+  }
+}
 export function rankTasks<T extends PlanningTask>(tasks:T[],focus:string|undefined,today:string):T[] {
   const score=(t:T)=> {
     const days=daysUntil(effectiveDueDate(t),today);
@@ -61,5 +71,5 @@ export function buildPlan<T extends PlanningTask>(tasks:T[],focus:string|undefin
   const first=ranked.find(t=>daysUntil(effectiveDueDate(t),today)<=7)??client[0]??research[0];
   const suggested=Boolean(first&&first.responsibility!=="client");
   const reason=first?(priorityReason(first,today)||(first.responsibility==="client"?"Your assigned task":first.category===focus?"Matches your most important goal":"Next task to check")):"";
-  return {client,research,waiting,completed,phase,first,suggested,reason};
+  return {client,research,waiting,completed,phase,first,suggested,reason,nextStep:first?nextStepFor(first):null};
 }
