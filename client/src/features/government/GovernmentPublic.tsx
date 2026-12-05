@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ArrowRight, ArrowLeft, ShieldCheck, Landmark, House, GraduationCap, BriefcaseBusiness, HeartHandshake, FileSearch, Mail, CheckCircle2, ClipboardList, Scale, ChevronRight } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import "./GovernmentPublic.css";
+import "./GovernmentArtwork.css";
 
 const options=[
   {id:"housing",label:"Housing & rent",icon:House,detail:"Affordable housing, rental and move-in assistance."},
@@ -22,14 +23,29 @@ const steps=[
 ];
 function Header(){return <header className="gp-header"><div className="gp-wrap gp-nav"><a href="/government" className="gp-brand"><ShieldCheck size={30} strokeWidth={1.6}/><span><strong>TURBO RESPONSE</strong><small>Government Intelligence</small></span></a><a href="/government/intake" className="gp-button gp-small">Get started <ArrowRight size={16}/></a></div></header>}
 function Footer(){return <footer className="gp-footer"><div className="gp-wrap"><strong>Government Intelligence · A Turbo Response service</strong><p>Independent resource navigation and administrative support. We are not a government agency or law firm. We do not guarantee benefits, eligibility or outcomes, or provide legal advice.</p><a href="/privacy-policy">Privacy policy</a><span> · </span><a href="/government">Home</a></div></footer>}
-export function GovernmentPublicHome(){return <div className="gp-root"><Header/>
-  <main>
-    <section className="gp-hero"><div className="gp-wrap gp-hero-grid"><div><p className="gp-eyebrow">PUBLIC RESOURCES. REAL OPPORTUNITIES.</p><h1>Government should work <em>for you.</em></h1><p className="gp-lead">Government programs and public services exist to support the people. Yet valuable resources are often overlooked because people do not know the rules, the right agency, or how to apply.</p><p className="gp-hero-note">We help you find resources, understand your rights and available options, and follow the process with confidence.</p><a className="gp-button gp-light" href="/government/intake">Find resources for me <ArrowRight size={19}/></a></div>
-    <div className="gp-principle"><Landmark size={62} strokeWidth={1.1}/><div className="gp-principle-line"/><span>THE PRINCIPLE</span><blockquote>Public service should serve the public.</blockquote><p>Know your options. Understand the process. Keep track of your progress.</p></div></div></section>
-    <section className="gp-wrap gp-section"><div className="gp-section-intro"><p className="gp-eyebrow">WHERE WE CAN HELP</p><h2>Find the support you may qualify for.</h2><p>From housing to business opportunities, start with what matters to you.</p></div><div className="gp-resource-grid">{options.filter(o=>o.id!=="other").map(o=><a key={o.id} href={"/government/intake?need="+o.id} className="gp-resource"><span className="gp-icon"><o.icon size={25} strokeWidth={1.7}/></span><h3>{o.label}</h3><p>{o.detail}</p><span className="gp-resource-link">Get help <ChevronRight size={15}/></span></a>)}</div></section>
-    <section className="gp-how"><div className="gp-wrap gp-section"><div className="gp-section-intro"><p className="gp-eyebrow">OUR APPROACH</p><h2>More than a list of programs.</h2><p>Resources can be overlooked because rules are difficult to understand, agencies are hard to navigate, or people do not know how to respond to a denial. We help make that process clearer.</p></div><div className="gp-steps">{steps.map((step,i)=><div key={step.title}><span className="gp-step-number">0{i+1}</span><step.icon size={27} strokeWidth={1.6}/><h3>{step.title}</h3><p>{step.text}</p></div>)}</div></div></section>
-    <section className="gp-wrap gp-section"><div className="gp-cta"><div><h2>Tell us what you need.</h2><p>Start with a few simple questions. No account needed.</p></div><a href="/government/intake" className="gp-button gp-light">Get started <ArrowRight size={18}/></a></div></section>
-  </main><Footer/></div>}
+export function GovernmentPublicHome(){
+  const cards=[
+    {id:"housing",title:"Housing",icon:House,text:"Find housing programs, rent help and homeownership options."},
+    {id:"bills",title:"Bills & utilities",icon:HeartHandshake,text:"Find help with essential bills, food and basic needs."},
+    {id:"school",title:"Education & jobs",icon:GraduationCap,text:"Explore training, education support and job opportunities."},
+    {id:"business",title:"Small business",icon:BriefcaseBusiness,text:"Find programs, funding and support to build your business."},
+    {id:"denial",title:"Denials & appeals",icon:Scale,text:"Understand a denial and the review or appeal options available."},
+    {id:"denial",title:"Public records",icon:FileSearch,text:"Find the right agency and request relevant government records."}
+  ];
+  const barriers=[
+    {title:"Rules are confusing",text:"Program requirements and eligibility can be hard to understand."},
+    {title:"Agencies are hard to navigate",text:"Multiple departments and procedures make it difficult to know where to go."},
+    {title:"Appeal rights are overlooked",text:"People may not know when they can appeal a denial or how to meet a deadline."}
+  ];
+  return <div className="gp-root gp-home"><header className="gp-header"><div className="gp-wrap gp-nav"><a href="/government" className="gp-brand gp-home-brand"><span className="gp-brand-word"><span className="gp-tr-mark">TR</span> Turbo Response</span><span className="gp-brand-product"><Landmark size={26} strokeWidth={1.8}/> Government Intelligence</span></a><a href="/government/intake" className="gp-button gp-small">Start here <ArrowRight size={16}/></a></div></header>
+    <main>
+      <section className="gp-civic-hero"><div className="gp-civic-art" role="img" aria-label="Illustration of a diverse community standing together outside a government building"/><div className="gp-wrap gp-civic-inner"><div className="gp-civic-copy"><h1>Government should<br/><em>work for you.</em></h1><span className="gp-accent-rule"/><p>Many people miss out on housing, benefits, training and public opportunities because they do not know the rules, the right agencies, or how to follow through.</p><div className="gp-hero-actions"><a href="/government/intake" className="gp-button">Start here <ArrowRight size={19}/></a><a href="#how-it-works" className="gp-button gp-outline">See how it works <ChevronRight size={17}/></a></div></div></div></section>
+      <section className="gp-wrap gp-home-row" id="resources"><div className="gp-row-intro"><h2>How we help</h2><span className="gp-accent-rule"/><p>Get connected to the right government resources, processes and next steps for your situation.</p></div><div className="gp-home-cards">{cards.map(c=><a href={"/government/intake?need="+c.id} className="gp-home-card" key={c.title}><c.icon size={32} strokeWidth={1.65}/><h3>{c.title}</h3><p>{c.text}</p></a>)}</div></section>
+      <section className="gp-barrier-section"><div className="gp-wrap gp-home-row"><div className="gp-row-intro"><h2>Why people miss benefits</h2><span className="gp-accent-rule"/><p>Valuable programs can go unused because the system is hard to figure out.</p></div><div className="gp-barrier-grid">{barriers.map((b,i)=><article className="gp-barrier" key={b.title}><div className={"gp-barrier-art gp-barrier-art-"+i} aria-hidden="true"/><div><h3>{b.title}</h3><p>{b.text}</p></div></article>)}</div></div></section>
+      <section className="gp-wrap gp-home-row" id="how-it-works"><div className="gp-row-intro"><h2>Our 4-step process</h2><span className="gp-accent-rule"/><p>A clear, practical path from your situation to action.</p></div><div className="gp-home-steps">{steps.map((step,i)=><article key={step.title}><div className="gp-step-top"><span>{i+1}</span><step.icon size={27} strokeWidth={1.7}/></div><h3>{["Find the right resources","Know what to do","Track letters and deadlines","Respond if denied"][i]}</h3><p>{step.text}</p></article>)}</div></section>
+      <section className="gp-civic-cta"><div className="gp-wrap"><h2>Turn public resources<br/><em>into real opportunities.</em></h2><p>Start with a few questions. We'll review your situation and identify programs and next steps to explore.</p><a href="/government/intake" className="gp-button">Start here <ArrowRight size={20}/></a></div></section>
+    </main><Footer/></div>
+}
 
 export function GovernmentPublicIntake(){
   const [needs,setNeeds]=useState<Need[]>(()=>{const n=new URLSearchParams(window.location.search).get("need");return options.some(o=>o.id===n)?[n as Need]:[]});
