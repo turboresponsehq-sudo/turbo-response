@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Building2, House, GraduationCap, Landmark, ArrowUpRight, ClipboardList, Plus, MessageSquare, ShieldCheck, ArrowLeft, LayoutDashboard, ChevronRight, LockKeyhole } from "lucide-react";
+import { Building2, House, GraduationCap, Landmark, ArrowUpRight, ClipboardList, Plus, MessageSquare, ShieldCheck, ArrowLeft, LayoutDashboard, ChevronRight, LockKeyhole, Route, Mail, FileSearch, Scale, Send } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import "./GovernmentIntelligence.css";
 import GovernmentVoice, { type VoicePage } from "./GovernmentVoice";
@@ -22,7 +22,7 @@ export default function GovernmentIntelligence() {
   const update=(result:Omit<State,"sourceConfigured">)=>{
     utils.governmentIntelligence.get.setData(undefined,old=>({...result,sourceConfigured:old?.sourceConfigured??false}));
   };
-  const [view,setView]=useState<"home"|"intake"|"context"|"project"|"calendar"|"news">("home");
+  const [view,setView]=useState<"home"|"intake"|"context"|"project"|"calendar"|"news"|"plan">("home");
   const [active,setActive]=useState<Category>("housing");
   const [profile,setProfile]=useState<Profile>({location:"",objective:"",goals:[]});
   const [note,setNote]=useState("");
@@ -64,6 +64,7 @@ export default function GovernmentIntelligence() {
   const openCivic=(page:"calendar"|"news")=>{setView(page);setMessage("");window.scrollTo({top:0,behavior:"auto"});};
   const navigateVoice=(page:VoicePage)=>{
     if(page==="calendar"||page==="news"){openCivic(page);return;}
+    if(page==="plan"){setView("plan");setMessage("");window.scrollTo({top:0,behavior:"auto"});return;}
     if(page==="intake"){openIntake();return;}
     if(page==="home"||page==="context"){setView(page);setMessage("");window.scrollTo({top:0,behavior:"auto"});return;}
     choose(page);
@@ -109,7 +110,10 @@ export default function GovernmentIntelligence() {
           {!state.workspace.imported&&state.sourceConfigured&&<div className="gi-status"><span>Load your saved assistance plan.</span><button className="gi-button" disabled={busy} onClick={()=>importPlan.mutate()}>{importPlan.isPending?"Importing…":"Import plan"}</button></div>}
           <section className="gi-start">
             <div className="gi-start-top"><span className="gi-start-label"><ClipboardList size={15}/> YOUR TOP PRIORITY</span><span className="gi-start-focus">Focus: {focusLabel}</span></div>
-            {plan.first?<><div className="gi-start-body"><div><p className="gi-start-reason">{priorityReason(plan.first,today)|| (plan.suggested?"Suggested next step":"Your next action")}</p><h3>{plan.first.title}</h3><p>{plan.suggested?"Check this opportunity before taking the next step.":"See what to do next."}</p></div><div className="gi-start-actions"><button className="gi-start-button" onClick={()=>choose(plan.first!.category,plan.first!.id)}>See details <ChevronRight size={16}/></button>{plan.suggested&&<button className="gi-start-secondary" disabled={busy} onClick={()=>{const t=plan.first!;setTaskPlan.mutate({id:t.id,version:state.version,responsibility:"client",priority:"high",stage:"queued",dueDate:t.dueDate??null});}}>Make this my top priority</button>}</div></div></>:<div className="gi-start-body"><div><h3>{tasks.length?"Nothing new to do":"Tell us your goals"}</h3><p>{plan.waiting.length?"Check the projects waiting for a response.":"Update your goals or tell us what changed."}</p></div><button className="gi-start-button" onClick={openIntake}>My intake <ChevronRight size={16}/></button></div>}
+            {plan.first?<><div className="gi-start-body"><div><p className="gi-start-reason">{priorityReason(plan.first,today)|| (plan.suggested?"Suggested next step":"Your next action")}</p><h3>{plan.first.title}</h3><p>{plan.suggested?"Check this opportunity before taking the next step.":"See what to do next."}</p></div><div className="gi-start-actions"><button className="gi-start-button" onClick={()=>choose(plan.first!.category,plan.first!.id)}>See details <ChevronRight size={16}/></button>{plan.suggested&&<button className="gi-start-secondary" disabled={busy} onClick={()=>{const t=plan.first!;setTaskPlan.mutate({id:t.id,version:state.version,responsibility:"client",priority:"high",stage:"queued",dueDate:t.dueDate??null});}}>Make this my top priority</button>}</div></div></>:<div className="gi-start-body"><div><h3>{tasks.length?"Nothing new to do":"Tell us your goals"}</h3><p>{plan.waiting.length?"Check the projects waiting for a response.":"Update your goals or tell us what changed."}</p></div><button className="gi-start-button" onClick={openIntake}>My goals <ChevronRight size={16}/></button></div>}
+          </section>
+          <section className="gi-plan-preview">
+            <div className="gi-icon-tile"><Route size={23}/></div><div><h3>Our plan</h3><p>Apply, watch for letters, ask for answers, and follow up.</p></div><button className="gi-secondary" onClick={()=>{setView("plan");window.scrollTo({top:0,behavior:"auto"});}}>See plan <ChevronRight size={15}/></button>
           </section>
           <div className="gi-responsibility-grid">
             <section className="gi-panel gi-lane">
@@ -128,6 +132,19 @@ export default function GovernmentIntelligence() {
           <details className="gi-objective"><summary>Your goals <ChevronRight size={15}/></summary><p>{state.workspace.profile.objective||"No goal description saved yet."}</p><button className="gi-text-button" onClick={openIntake}>Edit goals</button></details>
           <section className="gi-rights"><Landmark size={24} strokeWidth={1.5}/><div><p>“Public officers are the trustees and servants of the people and are at all times amenable to them.”</p><cite>Georgia Constitution · Article I, Section II, Paragraph I</cite></div></section>
         </>}
+        {state&&view==="plan"&&<section className="gi-panel gi-strategy">
+          <button className="gi-text-button" onClick={()=>setView("home")}><ArrowLeft size={15}/> Back to my plan</button>
+          <div className="gi-panel-heading"><div><h2>Our plan</h2><p className="gi-sub">One step at a time. Keep proof of everything.</p></div></div>
+          {[
+            {icon:ClipboardList,title:"Apply",text:"Check the program rules, submit the application and keep a copy and proof of delivery."},
+            {icon:Mail,title:"Watch for letters",text:"Check your mail, email and application account. Save every reply, notice and due date."},
+            {icon:FileSearch,title:"Ask why",text:"If denied, request the written reason, your case records and relevant rules. Save the answers."},
+            {icon:Scale,title:"Use your appeal rights",text:"Check which reviews or appeals are available and their deadlines. Follow the available steps if appropriate. Do not wait for records if a deadline is near."},
+            {icon:Send,title:"Report if needed",text:"If an issue remains, organize the proof and identify the right oversight agency or authority. Review before sending a complaint."}
+          ].map((step,i)=><div className="gi-strategy-step" key={step.title}><div className="gi-icon-tile"><step.icon size={22}/></div><div><small>STEP {i+1}</small><h3>{step.title}</h3><p>{step.text}</p></div></div>)}
+          <p className="gi-sub">This is the general approach, not a report of completed work. Rules and appeal rights differ by program. No application, appeal or complaint is sent automatically. For legal advice, contact a licensed attorney.</p>
+          <div className="gi-form-actions"><button className="gi-button" onClick={()=>setView("context")}>Add an update</button><button className="gi-secondary" onClick={()=>setView("home")}>See my top priority</button></div>
+        </section>}
         {state&&view==="calendar"&&<GovernmentCalendar tasks={tasks} onTask={(id,category)=>choose(category as Category,id)}/>}
         {state&&view==="news"&&<GovernmentNews feed={feed}/>}
         {state&&view==="project"&&<>
