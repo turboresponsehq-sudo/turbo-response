@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Building2, House, GraduationCap, Landmark, ArrowUpRight, ClipboardList, Plus, MessageSquare, ShieldCheck, ArrowLeft, LayoutDashboard, ChevronRight, LockKeyhole } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import "./GovernmentIntelligence.css";
+import GovernmentVoice, { type VoicePage } from "./GovernmentVoice";
 import { CivicSidebar, GovernmentCalendar, GovernmentNews, usePolicyNews } from "./GovernmentCivic";
 import { buildPlan, localDate, priorityReason, rankTasks } from "./priorityPlan";
 
@@ -61,6 +62,17 @@ export default function GovernmentIntelligence() {
   },[view,active,openTask]);
 
   const openCivic=(page:"calendar"|"news")=>{setView(page);setMessage("");window.scrollTo({top:0,behavior:"auto"});};
+  const navigateVoice=(page:VoicePage)=>{
+    if(page==="calendar"||page==="news"){openCivic(page);return;}
+    if(page==="intake"){openIntake();return;}
+    if(page==="home"||page==="context"){setView(page);setMessage("");window.scrollTo({top:0,behavior:"auto"});return;}
+    choose(page);
+  };
+  const draftVoice=(text:string)=>{
+    const combined=note.trim()?note.trim()+"\n\n"+text:text;
+    if(combined.length>10000)return false;
+    setNote(combined);setView("context");setMessage("Voice draft ready. Review it, then tap Save context.");window.scrollTo({top:0,behavior:"auto"});return true;
+  };
   const current=categories.find(c=>c.id===active)!;
   const focus=state?.workspace.profile.goals[0];
   const today=localDate();
@@ -83,7 +95,7 @@ export default function GovernmentIntelligence() {
     <main className="gi-main">
       <header className="gi-top">
         <div className="gi-top-title"><Landmark size={25} strokeWidth={1.7}/><h1>Government Intelligence OS</h1></div>
-        <div className="gi-private"><LockKeyhole size={14}/> Private workspace</div>
+        <div className="gi-top-actions">{state&&<GovernmentVoice onNavigate={navigateVoice} onDraft={draftVoice}/>}<div className="gi-private"><LockKeyhole size={14}/> Private workspace</div></div>
         <a className="gi-mobile-back" href="/admin/command-center" aria-label="Return to Mission Control"><ArrowLeft size={20}/></a>
       </header>
       <nav className="gi-mobile-nav" aria-label="Mobile workspace navigation">{nav()}</nav>
