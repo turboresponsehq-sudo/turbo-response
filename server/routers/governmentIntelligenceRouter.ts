@@ -5,6 +5,7 @@ import { z } from "zod";
 import { adminProcedure, router } from "../_core/trpc";
 import { getDb } from "../db";
 import { exportGoogleDocAsText } from "../googleDriveService";
+import { startGovernmentVoice, stopGovernmentVoice } from "./governmentVoice";
 
 const categories = ["housing", "business", "education", "accountability"] as const;
 const category = z.enum(categories);
@@ -138,6 +139,13 @@ const starter: {category: z.infer<typeof category>; title: string; detail: strin
 ];
 
 export const governmentIntelligenceRouter = router({
+  voiceStart: ownerProcedure.input(z.object({sdp:z.string().min(10).max(50000).refine(s=>s.startsWith("v=0"))})).mutation(async ({ctx,input})=>{
+    const {workspace}=await load(ctx.user.id);
+    const pending=workspace.tasks.filter(t=>!t.done);
+    const summary={focus:workspace.profile.goals[0]??null,total:workspace.tasks.length,complete:workspace.tasks.length-pending.length,projects:categories.map(category=>({category,open:pending.filter(t=>t.category===category).length})),actions:pending.slice(0,28).map(t=>({title:t.title,category:t.category,priority:t.priority??"normal",dueDate:t.dueDate??null,stage:t.stage??"queued",responsibility:t.responsibility??"research"}))};
+    return startGovernmentVoice(ctx.user.id,input.sdp,summary);
+  }),
+  voiceStop: ownerProcedure.mutation(({ctx})=>stopGovernmentVoice(ctx.user.id)),
   get: ownerProcedure.query(async ({ctx}) => ({
     ...await load(ctx.user.id),
     sourceConfigured: Boolean(process.env.GOV_INTEL_BOOTSTRAP_JSON || process.env.GOV_INTEL_SOURCE_ID),
