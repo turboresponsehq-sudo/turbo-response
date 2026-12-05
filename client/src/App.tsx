@@ -5,6 +5,7 @@ import { useAdminAuth } from "@/contexts/AdminAuthContext";
 import { AdminSessionGate } from "@/components/AdminSessionGate";
 import GovernmentIntelligence from "./features/government/GovernmentIntelligence";
 import GovernmentPrivateAccess from "./features/government/GovernmentPrivateAccess";
+import { GovernmentPublicHome, GovernmentPublicIntake, GovernmentServiceRequests } from "./features/government/GovernmentPublic";
 import { OAuthAdminGate } from "@/components/OAuthAdminGate";
 import NotFound from "@/pages/NotFound";
 import { Route, Switch, useLocation } from "wouter";
@@ -268,6 +269,9 @@ function Router() {
       {/* Admin workflow routes - restored to specification */}
       <Route path="/admin/government-intelligence" component={() => <AdminSessionGate><GovernmentIntelligence /></AdminSessionGate>} />
       <Route path="/government-access" component={GovernmentPrivateAccess} />
+      <Route path="/government" component={GovernmentPublicHome} />
+      <Route path="/government/intake" component={GovernmentPublicIntake} />
+      <Route path="/admin/government-requests" component={()=><AdminSessionGate><GovernmentServiceRequests/></AdminSessionGate>} />
       <Route path="/admin/command-center" component={AdminCommandCenter} />
       <Route path="/admin/zakhy/add-contact" component={ProtectedAddNetworkContact} />
       <Route path="/admin/zakhy/network/:id" component={ProtectedNetworkContactDetail} />
@@ -323,7 +327,7 @@ function App() {
           <TooltipProvider>
             <Toaster />
             <Router />
-            {!isCreatorChatPath && !/^\/(?:admin\/government-intelligence|government-access)\/?$/.test(location) && <FloatingChatWidget />}
+            {!isCreatorChatPath && !/^\/(?:admin\/government-intelligence|admin\/government-requests|government-access|government(?:\/intake)?)\/?$/.test(location) && <FloatingChatWidget />}
           </TooltipProvider>
         </ThemeProvider>
       </AdminAuthProvider>
