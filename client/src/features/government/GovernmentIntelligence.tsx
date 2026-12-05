@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Building2, House, GraduationCap, Landmark, ArrowUpRight, ClipboardList, Plus, MessageSquare, ShieldCheck, ArrowLeft, LayoutDashboard, ChevronRight, LockKeyhole, Route, Mail, FileSearch, Scale, Send } from "lucide-react";
+import { Building2, House, GraduationCap, Landmark, ArrowUpRight, ClipboardList, Plus, MessageSquare, ShieldCheck, ArrowLeft, LayoutDashboard, ChevronRight, LockKeyhole, Route, Mail, FileSearch, Scale, Send, CircleAlert } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import "./GovernmentIntelligence.css";
 import GovernmentVoice, { type VoicePage } from "./GovernmentVoice";
@@ -108,8 +108,8 @@ export default function GovernmentIntelligence() {
         {state&&view==="home"&&<>
           <div className="gi-heading gi-welcome"><div><div className="gi-kicker">MY PLAN</div><h2>Welcome back</h2><p>{count} of {tasks.length} tasks done · {plan.waiting.length} waiting for a reply</p></div><button className="gi-button" onClick={()=>setView("context")}><Plus size={16}/> Add update</button></div>
           {!state.workspace.imported&&state.sourceConfigured&&<div className="gi-status"><span>Load your saved assistance plan.</span><button className="gi-button" disabled={busy} onClick={()=>importPlan.mutate()}>{importPlan.isPending?"Importing…":"Import plan"}</button></div>}
-          <section className="gi-start">
-            <div className="gi-start-top"><span className="gi-start-label"><ClipboardList size={15}/> YOUR TOP PRIORITY</span><span className="gi-start-focus">Focus: {focusLabel}</span></div>
+          <section className={"gi-start"+(plan.first?" gi-start-priority":"")}>
+            <div className="gi-start-top"><span className="gi-start-label">{plan.first?<CircleAlert size={17}/>:<ClipboardList size={15}/>} {plan.first?"YOUR TOP PRIORITY":"YOUR NEXT STEP"}</span><span className="gi-start-focus">Focus: {focusLabel}</span></div>
             {plan.first?<><div className="gi-start-body"><div><p className="gi-start-reason">{priorityReason(plan.first,today)|| (plan.suggested?"Suggested next step":"Your next action")}</p><h3>{plan.first.title}</h3><p>{plan.suggested?"Check this opportunity before taking the next step.":"See what to do next."}</p></div><div className="gi-start-actions"><button className="gi-start-button" onClick={()=>choose(plan.first!.category,plan.first!.id)}>See details <ChevronRight size={16}/></button>{plan.suggested&&<button className="gi-start-secondary" disabled={busy} onClick={()=>{const t=plan.first!;setTaskPlan.mutate({id:t.id,version:state.version,responsibility:"client",priority:"high",stage:"queued",dueDate:t.dueDate??null});}}>Make this my top priority</button>}</div></div></>:<div className="gi-start-body"><div><h3>{tasks.length?"Nothing new to do":"Tell us your goals"}</h3><p>{plan.waiting.length?"Check the projects waiting for a response.":"Update your goals or tell us what changed."}</p></div><button className="gi-start-button" onClick={openIntake}>My goals <ChevronRight size={16}/></button></div>}
           </section>
           <section className="gi-plan-preview">
