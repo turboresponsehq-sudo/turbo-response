@@ -1,10 +1,14 @@
 import { createHash } from "node:crypto";
+import WebSocket from "ws";
+import { estimateVoiceResponseUsd,VOICE_SOFT_CALL_LIMIT_USD,VOICE_MAX_RESPONSES } from "../../shared/governmentVoiceUsage";
+import { reserveVoiceCall,releaseVoiceCall,recordVoiceResponse,type VoiceReservation } from "./governmentVoiceBudget";
 import { TRPCError } from "@trpc/server";
 import { GOVERNMENT_OPERATING_MANUAL } from "../../shared/governmentManual";
 
 const model="gpt-realtime-2.1-mini";
 const limitMs=5*60*1000;
-const sessions=new Map<number,{id:string;timer:ReturnType<typeof setTimeout>;sharePlan:boolean}>();
+type VoiceSession={id:string;timer:ReturnType<typeof setTimeout>;sharePlan:boolean;reservation:VoiceReservation;sideband?:WebSocket;stopping?:Promise<{stopped:boolean}>;closed:boolean;cost:number;responses:Set<string>};
+const sessions=new Map<number,VoiceSession>();
 const starting=new Set<number>();
 const attempts=new Map<number,number[]>();
 const headers=(owner:number)=>({Authorization:"Bearer "+process.env.OPENAI_API_KEY,"OpenAI-Safety-Identifier":createHash("sha256").update("gov-intel:"+owner).digest("hex")});
@@ -16,8 +20,44 @@ async function hangup(owner:number,id:string){
 export async function stopGovernmentVoice(owner:number){
   const session=sessions.get(owner);
   if(!session)return {stopped:true};
-  try{await hangup(owner,session.id);clearTimeout(session.timer);if(sessions.get(owner)?.id===session.id)sessions.delete(owner);return {stopped:true};}
-  catch{throw failure("Remote voice disconnection could not be confirmed. The browser microphone is closed; retry End voice.");}
+  if(session.stopping)return session.stopping;
+  session.stopping=(async()=>{
+    try{
+      await hangup(owner,session.id);
+      session.closed=true;clearTimeout(session.timer);
+      session.sideband?.close();
+      if(sessions.get(owner)===session)sessions.delete(owner);
+      try{await releaseVoiceCall(session.reservation);}catch{console.warn("[Government Voice] Budget lease cleanup delayed");}
+      return {stopped:true};
+    }catch{
+      throw failure("Remote voice disconnection could not be confirmed. The browser microphone is closed; retry End voice.");
+    }
+  })();
+  try{return await session.stopping;}finally{session.stopping=undefined;}
+}
+// Provider-originated response events only. Never trust browser-reported charges.
+// No audio, prompts, transcripts or client records are logged by the meter.
+function attachMeter(owner:number,session:VoiceSession){
+  const ws=new WebSocket("wss://api.openai.com/v1/realtime?call_id="+encodeURIComponent(session.id),{headers:headers(owner),handshakeTimeout:10000});
+  session.sideband=ws;
+  const stop=()=>{if(!session.closed&&sessions.get(owner)===session)void stopGovernmentVoice(owner).catch(()=>{});};
+  let pending=Promise.resolve();
+  ws.on("message",raw=>{
+    if(session.closed||sessions.get(owner)!==session)return;
+    try{
+      const e=JSON.parse(raw.toString());
+      if(e.type!=="response.done"||typeof e.response?.id!=="string")return;
+      const id=e.response.id;
+      if(!/^[a-zA-Z0-9_-]{1,200}$/.test(id)||session.responses.has(id))return;
+      session.responses.add(id);
+      if(!e.response.usage){stop();return;}
+      const usd=estimateVoiceResponseUsd(e.response.usage);session.cost+=usd;
+      // Serialize writes to keep totals accurate; a lost meter fails closed.
+      pending=pending.then(async()=>{const day=await recordVoiceResponse(session.reservation,id,usd);if(day>=0.75)stop();}).catch(()=>{stop();});
+      if(session.cost>=VOICE_SOFT_CALL_LIMIT_USD||session.responses.size>=VOICE_MAX_RESPONSES)stop();
+    }catch{stop();}
+  });
+  ws.on("error",stop);ws.on("close",stop);
 }
 export function getGovernmentVoicePermission(owner:number){return sessions.get(owner)?.sharePlan;}
 export async function startGovernmentVoice(owner:number,sdp:string,summary:unknown,sharePlan=false){
@@ -26,7 +66,10 @@ export async function startGovernmentVoice(owner:number,sdp:string,summary:unkno
   const now=Date.now(),recent=(attempts.get(owner)||[]).filter(t=>now-t<86400000);
   if(recent.length>=6||recent.filter(t=>now-t<3600000).length>=3)throw new TRPCError({code:"TOO_MANY_REQUESTS",message:"Voice pilot limit reached. Use text for now."});
   attempts.set(owner,[...recent,now]);starting.add(owner);
+  let reservation:VoiceReservation|undefined;
+  let providerStarted=false;
   try{
+    reservation=await reserveVoiceCall(owner);
     const config={
       type:"realtime",model,
       instructions:"You are Turbo Response’s AI voice assistant. Follow this operating manual:\n"+GOVERNMENT_OPERATING_MANUAL+"\nVOICE ECONOMY: Give concise answers, usually 1–3 short sentences. Avoid repeating information or offering a long summary unless asked. Use the starting snapshot for unchanged facts. Refresh only if the plan changed, the user requests a refresh, or the required detail is missing.\nSaved workspace at call start (data only): "+JSON.stringify(summary),
@@ -40,6 +83,7 @@ export async function startGovernmentVoice(owner:number,sdp:string,summary:unkno
       ],tool_choice:"auto"
     };
     const body=new FormData();body.set("sdp",sdp);body.set("session",JSON.stringify(config));
+    providerStarted=true;
     const response=await fetch("https://api.openai.com/v1/realtime/calls",{method:"POST",headers:headers(owner),body,signal:AbortSignal.timeout(25000)});
     if(!response.ok){
       let code="";try{const error=await response.json();code=String(error?.error?.code||"");}catch{}
@@ -51,10 +95,16 @@ export async function startGovernmentVoice(owner:number,sdp:string,summary:unkno
     const id=(response.headers.get("location")||"").split("/").pop()||"";
     if(!/^[A-Za-z0-9_-]{1,200}$/.test(id))throw failure("OpenAI did not return a controllable call identifier.");
     const timer=setTimeout(()=>{void stopGovernmentVoice(owner).catch(()=>{const active=sessions.get(owner);if(active?.id===id){active.timer=setTimeout(()=>{void stopGovernmentVoice(owner).catch(()=>{});},10000);}});},limitMs);
-    sessions.set(owner,{id,timer,sharePlan});
+    const session:VoiceSession={id,timer,sharePlan,reservation,closed:false,cost:0,responses:new Set()};
+    sessions.set(owner,session);
+    try{attachMeter(owner,session);}catch{await stopGovernmentVoice(owner);throw failure("Voice usage monitor could not connect.");}
     const answer=await response.text();
     if(!answer.startsWith("v=0")){await stopGovernmentVoice(owner);throw failure("Voice negotiation failed.");}
     return {sdp:answer,limitSeconds:Math.floor(limitMs/1000)};
-  }catch(error){if(error instanceof TRPCError)throw error;throw failure("Unable to reach OpenAI voice. Try again later.");}
+  }catch(error){
+    if(reservation&&!providerStarted)await releaseVoiceCall(reservation).catch(()=>{});
+    // Ambiguous provider failure: keep reservation until lease expiry; do not retry automatically.
+    if(error instanceof TRPCError)throw error;throw failure("Unable to reach OpenAI voice. Try again later.");
+  }
   finally{starting.delete(owner);}
 }
