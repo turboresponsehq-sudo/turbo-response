@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Mic, MicOff, X } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 
+const sharingKey="gi_voice_plan_preference_v1";
+function savedSharing():boolean|null{try{const v=localStorage.getItem(sharingKey);return v==="plan"?true:v==="summary"?false:null;}catch{return null;}}
 const pages=["home","intake","context","calendar","news","housing","business","education","accountability","plan"] as const;
 export type VoicePage=typeof pages[number];
 type Status="idle"|"connecting"|"live"|"ending";
@@ -9,7 +11,7 @@ type Props={onNavigate:(page:VoicePage)=>void;onDraft:(text:string)=>boolean};
 
 export default function GovernmentVoice({onNavigate,onDraft}:Props){
   const [visible,setVisible]=useState(false);
-  const [sharePlan,setSharePlan]=useState(false);
+  const [sharePlan,setSharePlan]=useState<boolean|null>(savedSharing);
   const [status,setStatus]=useState<Status>("idle");
   const [error,setError]=useState("");
   const [muted,setMuted]=useState(false);
@@ -43,9 +45,9 @@ export default function GovernmentVoice({onNavigate,onDraft}:Props){
     mounted.current=true;
     return()=>{mounted.current=false;const s=active.current;if(s){closeLocal(s);active.current=null;if(s.remote)void callbacks.current.stop().catch(()=>{});}};
   },[]);
-  async function begin(){
+  async function begin(usePlan:boolean){
     if(active.current||status!=="idle"||needsStop||start.isPending)return;
-    setError("");setCaption("");setMuted(false);
+    setVisible(true);setError("");setCaption("");setMuted(false);
     if(!navigator.mediaDevices?.getUserMedia||typeof RTCPeerConnection==="undefined"){setError("This browser does not support microphone voice. Try Chrome or another modern browser.");return;}
     const s:NonNullable<typeof active.current>={cancelled:false,remote:false};active.current=s;setStatus("connecting");
     try{
@@ -88,7 +90,7 @@ export default function GovernmentVoice({onNavigate,onDraft}:Props){
       pc.onconnectionstatechange=()=>{if(!s.cancelled&&(pc.connectionState==="failed"||pc.connectionState==="closed")){setError("Voice connection ended.");void end();}};
       const offer=await pc.createOffer();await pc.setLocalDescription(offer);
       if(s.cancelled)return;
-      const result=await callbacks.current.start({sdp:offer.sdp??"",sharePlan});s.remote=true;
+      const result=await callbacks.current.start({sdp:offer.sdp??"",sharePlan:usePlan});s.remote=true;
       if(s.cancelled){await callbacks.current.stop().catch(()=>{});return;}
       s.timer=window.setTimeout(()=>{if(active.current===s){setCaption("Time is up for this call.");void end();}},result.limitSeconds*1000);
 
@@ -98,24 +100,29 @@ export default function GovernmentVoice({onNavigate,onDraft}:Props){
       if(active.current===s){closeLocal(s);active.current=null;if(s.remote)try{await callbacks.current.stop();}catch{if(mounted.current)setNeedsStop(true);}if(mounted.current)setStatus("idle");}
     }
   }
+  function rememberAndBegin(usePlan:boolean){
+    try{localStorage.setItem(sharingKey,usePlan?"plan":"summary");}catch{}
+    setSharePlan(usePlan);void begin(usePlan);
+  }
+  function changeSharing(){try{localStorage.removeItem(sharingKey);}catch{}setSharePlan(null);setVisible(true);}
   function mute(){
     const next=!muted;active.current?.stream?.getAudioTracks().forEach(t=>{t.enabled=!next;});setMuted(next);
   }
   return <div className="gi-voice">
-    <button className={"gi-voice-trigger"+(status==="live"?" gi-voice-live":"")} onClick={()=>{if(visible&&(status!=="idle"||needsStop))void end(true);else setVisible(v=>!v);}} aria-expanded={visible} aria-label="Talk to AI"><Mic size={18}/><span>Voice</span>{status==="live"&&<i/>}</button>
+    <button className={"gi-voice-trigger"+(status==="live"?" gi-voice-live":"")} onClick={()=>{if(status!=="idle"||needsStop){setVisible(true);return;}if(sharePlan===null){setVisible(v=>!v);return;}void begin(sharePlan);}} aria-expanded={visible} aria-label="Talk to AI"><Mic size={18}/><span>Voice</span>{status==="live"&&<i/>}</button>
     {visible&&<section className="gi-voice-pop" aria-label="AI voice assistant">
       <div className="gi-voice-heading"><div><strong>Turbo Voice</strong><small>Talk to your AI assistant</small></div><button className="gi-voice-close" onClick={()=>{if(status!=="idle"||needsStop)void end(true);else setVisible(false);}} aria-label="Close voice"><X size={19}/></button></div>
-      <p className="gi-voice-info">{status==="idle"?"Ask about your plan. Starting shares your voice and task summary with OpenAI. Do not share passwords or private ID numbers.":"Ask what to do next, show our plan, or add an update."}</p>
-      {status==="idle"&&<label className="gi-voice-share"><input type="checkbox" checked={sharePlan} onChange={e=>setSharePlan(e.target.checked)}/><span><strong>Let AI read my plan</strong><small>Also share your saved profile, application details, task links and up to 3 recent updates with OpenAI for this call. Only share information you are comfortable sending.</small></span></label>}
+      <p className="gi-voice-info">{status==="idle"&&sharePlan===null?"Choose once how much information AI can use. Both options send your voice and task summary to OpenAI. Using your plan also shares your saved profile, application details, links and up to 3 recent updates.":"Ask what to do next, show our plan, or add an update."}</p>
       {caption&&<p className="gi-voice-caption" aria-live="polite">{caption}</p>}
       {error&&<p className="gi-voice-error" role="alert">{error}</p>}
       <div className="gi-voice-actions">
-        {status==="idle"&&!needsStop?<button className="gi-button" disabled={start.isPending} onClick={()=>void begin()}><Mic size={16}/> Start voice</button>:<button className="gi-secondary" disabled={status==="ending"} onClick={()=>void end()}>{status==="connecting"?"Cancel":status==="ending"?"Ending…":"End voice"}</button>}
+        {status==="idle"&&!needsStop?(sharePlan===null?<><button className="gi-button" disabled={start.isPending} onClick={()=>rememberAndBegin(true)}><Mic size={16}/> Talk with my plan</button><button className="gi-secondary" disabled={start.isPending} onClick={()=>rememberAndBegin(false)}>Use task summary only</button></>:<button className="gi-button" disabled={start.isPending} onClick={()=>void begin(sharePlan)}><Mic size={16}/> Talk to AI</button>):<button className="gi-secondary" disabled={status==="ending"} onClick={()=>void end()}>{status==="connecting"?"Cancel":status==="ending"?"Ending…":"End voice"}</button>}
         {status==="live"&&<><button className="gi-secondary" onClick={mute}>{muted?<MicOff size={15}/>:<Mic size={15}/>} {muted?"Unmute":"Mute"}</button></>}
       </div>
       {status==="connecting"&&<p className="gi-sub" role="status">Connecting to OpenAI…</p>}
       {status==="live"&&<button className="gi-text-button" onClick={()=>void active.current?.audio?.play().catch(()=>{})}>Enable audio</button>}
-      <p className="gi-voice-foot">Calls have a 10-minute safety limit to help control API costs. AI cannot submit applications or save notes without you.</p>
+      {sharePlan!==null&&<p className="gi-voice-foot">AI access: {sharePlan?"Saved plan":"Task summary only"}. {status==="idle"&&!needsStop&&<button className="gi-text-button" onClick={changeSharing}>Change</button>}</p>}
+      <p className="gi-voice-foot">Voice uses OpenAI. Avoid private ID numbers and passwords. Calls have a 10-minute safety limit.</p>
     </section>}
   </div>;
 }
