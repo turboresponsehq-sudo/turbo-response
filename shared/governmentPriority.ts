@@ -4,6 +4,7 @@ export type PlanningTask = {
   priority?:"high"|"normal";
   stage?:"queued"|"ready"|"waiting"|"in_progress";
   dueDate?:string;
+  application?:{status:string;appealDeadline?:string};
 };
 
 export function localDate(date = new Date()) {
@@ -19,8 +20,14 @@ function daysUntil(date:string|undefined,today:string):number {
 }
 
 // Dates are entered by the owner. Never infer an agency or appeal deadline.
+export function effectiveDueDate(task:PlanningTask){
+  const appeal=task.application?.status==="denied"?task.application.appealDeadline:undefined;
+  return [task.dueDate,appeal].filter((d):d is string=>Boolean(d)).sort()[0];
+}
+function requiresAppealReview(task:PlanningTask){return task.application?.status==="denied"&&Boolean(task.application.appealDeadline);}
+function actionable(task:PlanningTask){return !task.done&&(task.stage!=="waiting"||requiresAppealReview(task));}
 export function priorityReason(task:PlanningTask,today:string) {
-  const days=daysUntil(task.dueDate,today);
+  const days=daysUntil(effectiveDueDate(task),today);
   if(days<0) return "Overdue";
   if(days===0) return "Due today";
   if(days<=7) return "Due soon";
@@ -30,11 +37,11 @@ export function priorityReason(task:PlanningTask,today:string) {
 
 export function rankTasks<T extends PlanningTask>(tasks:T[],focus:string|undefined,today:string):T[] {
   const score=(t:T)=> {
-    const days=daysUntil(t.dueDate,today);
+    const days=daysUntil(effectiveDueDate(t),today);
     return [days<0?0:days===0?1:days<=7?2:t.priority==="high"?3:4,
       days, t.category===focus?0:1];
   };
-  return tasks.filter(t=>!t.done && t.stage!=="waiting").map((task,index)=>({task,index,rank:score(task)}))
+  return tasks.filter(actionable).map((task,index)=>({task,index,rank:score(task)}))
     .sort((a,b)=>{
       for(let i=0;i<a.rank.length;i++){if(a.rank[i]!==b.rank[i])return a.rank[i]<b.rank[i]?-1:1;}
       return a.index-b.index;
@@ -46,12 +53,12 @@ export function buildPlan<T extends PlanningTask>(tasks:T[],focus:string|undefin
   const client=ranked.filter(t=>t.responsibility==="client");
   // Imported opportunities remain a review queue until explicitly assigned.
   const research=ranked.filter(t=>t.responsibility!=="client");
-  const waiting=tasks.filter(t=>!t.done&&t.stage==="waiting");
+  const waiting=tasks.filter(t=>!t.done&&!actionable(t));
   const completed=tasks.filter(t=>t.done).length;
   const phase=!tasks.length?"Intake":ranked.length?(client.length?"Action & research":"Research & verification"):waiting.length?"Waiting for responses":"Actions completed";
   // Prefer explicitly assigned client work. For unassigned plans, provide a
   // review suggestion, not a fabricated urgent task or verified entitlement.
-  const first=ranked.find(t=>daysUntil(t.dueDate,today)<=7)??client[0]??research[0];
+  const first=ranked.find(t=>daysUntil(effectiveDueDate(t),today)<=7)??client[0]??research[0];
   const suggested=Boolean(first&&first.responsibility!=="client");
   const reason=first?(priorityReason(first,today)||(first.responsibility==="client"?"Your assigned task":first.category===focus?"Matches your most important goal":"Next task to check")):"";
   return {client,research,waiting,completed,phase,first,suggested,reason};
