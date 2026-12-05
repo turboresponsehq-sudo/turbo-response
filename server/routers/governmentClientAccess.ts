@@ -32,6 +32,8 @@ function session(ctx:TrpcContext,id:number,v:string){
  ctx.res.cookie(cookie,token,{httpOnly:true,secure:true,sameSite:"strict",path:"/api/trpc",maxAge:7*86400000});
 }
 export function clearClientSession(ctx:TrpcContext){ctx.res.clearCookie(cookie,{httpOnly:true,secure:true,sameSite:"strict",path:"/api/trpc"});}
+const authAttempts=new Map<string,number[]>();
+function limitAuth(ctx:TrpcContext){const now=Date.now(),key=hash(ctx.req.ip||"unknown");for(const [k,v] of authAttempts)if(!v.some(t=>now-t<900000))authAttempts.delete(k);const recent=(authAttempts.get(key)||[]).filter(t=>now-t<900000);if(recent.length>=20||authAttempts.size>=10000)throw new TRPCError({code:"TOO_MANY_REQUESTS",message:"Too many attempts. Try again later."});authAttempts.set(key,[...recent,now]);}
 const denied=()=>new TRPCError({code:"UNAUTHORIZED",message:"Please sign in with your client account."});
 export async function authenticateGovernmentClient(ctx:TrpcContext):Promise<number>{
  const raw=(ctx.req.headers.cookie||"").split(";").map(s=>s.trim()).find(s=>s.startsWith(cookie+"="))?.slice(cookie.length+1);
@@ -57,7 +59,7 @@ export async function inviteGovernmentClient(requestId:string,email:string,paylo
  return {url,emailSent,hours:24};
 }
 export async function claimGovernmentClient(ctx:TrpcContext,token:string,password:string){
- requireSecret();if(!/^[a-f0-9]{64}$/.test(token)||!validCreatorPassword(password))throw new TRPCError({code:"BAD_REQUEST",message:"Use a valid invitation and a strong password of at least 8 characters."});
+ limitAuth(ctx);requireSecret();if(!/^[a-f0-9]{64}$/.test(token)||!validCreatorPassword(password))throw new TRPCError({code:"BAD_REQUEST",message:"Use a valid invitation and a strong password of at least 8 characters."});
  if(!await clientTableExists())throw denied();
  const db=await database();const passwordHash=await bcrypt.hash(password,12);const v=version();
  const r=rows(await db.execute(sql`UPDATE public.gov_intel_clients SET status='active',invite_hash=NULL,invite_expires=NULL,password_hash=${passwordHash},session_version=${v},failed_attempts=0,locked_until=NULL,updated_at=now()
@@ -66,7 +68,7 @@ export async function claimGovernmentClient(ctx:TrpcContext,token:string,passwor
  session(ctx,Number(r.id),v);return {success:true};
 }
 export async function loginGovernmentClient(ctx:TrpcContext,email:string,password:string){
- requireSecret();if(!await clientTableExists())throw denied();
+ limitAuth(ctx);requireSecret();if(!await clientTableExists())throw denied();
  const db=await database();
  const r=rows(await db.execute(sql`SELECT id,password_hash,session_version,locked_until FROM public.gov_intel_clients WHERE email=${email.trim().toLowerCase()} AND status='active' LIMIT 1`))[0];
  if(!r?.password_hash||r.locked_until&&new Date(r.locked_until).getTime()>Date.now())throw denied();
