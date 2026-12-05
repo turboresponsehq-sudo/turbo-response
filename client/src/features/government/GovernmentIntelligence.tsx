@@ -22,7 +22,7 @@ const applicationStatuses=[["unknown","Not confirmed"],["not_applied","Not appli
 const recordStatuses=[["unknown","Not confirmed"],["not_requested","Not requested"],["requested","Requested"],["received","Received"]] as const;
 
 
-export default function GovernmentIntelligence() {
+export default function GovernmentIntelligence({privateAccess=false,onLeave}:{privateAccess?:boolean;onLeave?:()=>void}={}) {
   const utils=trpc.useUtils();
   const q=trpc.governmentIntelligence.get.useQuery(undefined,{retry:false,refetchOnWindowFocus:false,refetchOnMount:"always",gcTime:0});
   type State=NonNullable<typeof q.data>;
@@ -39,6 +39,11 @@ export default function GovernmentIntelligence() {
   const [adding,setAdding]=useState(false);
   const [openTask,setOpenTask]=useState<string|null>(null);
   const [message,setMessage]=useState("");
+  const [privateLink,setPrivateLink]=useState("");
+  const [linkPanel,setLinkPanel]=useState(false);
+  const issueLink=trpc.governmentIntelligence.createPrivateLink.useMutation({onSuccess:r=>{setPrivateLink(r.url);setMessage("");},onError:()=>setMessage("Could not create the private link. Try again from your signed-in workspace.")});
+  const revokeLink=trpc.governmentIntelligence.revokePrivateLink.useMutation({onSuccess:()=>{setPrivateLink("");setMessage("Private link turned off.");},onError:()=>setMessage("Could not turn off the link. Try again.")});
+
   const onError=(error:{message:string})=>setMessage(error.message);
   const importPlan=trpc.governmentIntelligence.importPlan.useMutation({onSuccess:r=>{update(r);setMessage("");},onError});
   const saveProfile=trpc.governmentIntelligence.updateProfile.useMutation({onSuccess:r=>{update(r);setView("home");setMessage("Your goals are saved. Here are some things to look into.");},onError});
@@ -51,7 +56,7 @@ export default function GovernmentIntelligence() {
   const state=q.isSuccess && q.isFetchedAfterMount ? q.data : undefined;
   const attemptedImport=useRef(false);
   useEffect(()=>{
-    if (state?.sourceConfigured && state.version===0 && !state.workspace.imported && !attemptedImport.current && !busy) {
+    if (!privateAccess && state?.sourceConfigured && state.version===0 && !state.workspace.imported && !attemptedImport.current && !busy) {
       attemptedImport.current=true;
       importPlan.mutate();
     }
@@ -100,13 +105,13 @@ export default function GovernmentIntelligence() {
       <div className="gi-brand"><ShieldCheck size={32} strokeWidth={1.6}/><div><strong>TURBO RESPONSE</strong><span>Government Intelligence</span></div></div>
       <nav aria-label="Workspace navigation">{nav()}</nav>
       {state&&<CivicSidebar onCalendar={()=>openCivic("calendar")} onNews={()=>openCivic("news")} feed={feed}/> }
-      <div className="gi-side-bottom"><a href="/admin/command-center"><ArrowLeft size={15}/> Mission Control</a><div className="gi-secure"><LockKeyhole size={15}/> Secure workspace</div></div>
+      <div className="gi-side-bottom">{privateAccess?<button className="gi-nav-button" onClick={()=>{utils.governmentIntelligence.get.reset();onLeave?.();}}>Close private access</button>:<a href="/admin/command-center"><ArrowLeft size={15}/> Mission Control</a>}<div className="gi-secure"><LockKeyhole size={15}/> Secure workspace</div></div>
     </aside>
     <main className="gi-main">
       <header className="gi-top">
         <div className="gi-top-title"><Landmark size={25} strokeWidth={1.7}/><h1>Government Intelligence OS</h1></div>
         <div className="gi-top-actions">{state&&<GovernmentVoice onNavigate={navigateVoice} onDraft={draftVoice}/>}<div className="gi-private"><LockKeyhole size={14}/> Private workspace</div></div>
-        <a className="gi-mobile-back" href="/admin/command-center" aria-label="Return to Mission Control"><ArrowLeft size={20}/></a>
+        {privateAccess?<button className="gi-mobile-back gi-text-button" aria-label="Close private access" onClick={()=>{utils.governmentIntelligence.get.reset();onLeave?.();}}><ArrowLeft size={20}/></button>:<a className="gi-mobile-back" href="/admin/command-center" aria-label="Return to Mission Control"><ArrowLeft size={20}/></a>}
       </header>
       <nav className="gi-mobile-nav" aria-label="Mobile workspace navigation">{nav()}</nav>
       {state&&<div className="gi-mobile-civic"><CivicSidebar onCalendar={()=>openCivic("calendar")} onNews={()=>openCivic("news")} feed={feed}/></div>}
@@ -115,8 +120,9 @@ export default function GovernmentIntelligence() {
         {q.isError&&<div className="gi-panel"><h2>Can't open your plan</h2><p className="gi-sub">{q.error.message}</p><div className="gi-form-actions"><button className="gi-secondary" onClick={()=>q.refetch()}>Retry</button></div></div>}
         {message&&<div role="status" className="gi-status"><span>{message}</span><button className="gi-text-button" onClick={()=>{setMessage("");q.refetch();}}>Refresh</button></div>}
         {state&&view==="home"&&<>
+          {!privateAccess&&<details className="gi-objective gi-access-control" open={linkPanel} onToggle={e=>setLinkPanel(e.currentTarget.open)}><summary>Open on another phone <ChevronRight size={15}/></summary><p>Create a private link for your iPhone. Anyone with this link can use this workspace for 24 hours. Keep it private. Creating a new link replaces the old one.</p><div className="gi-form-actions"><button className="gi-secondary" disabled={issueLink.isPending||revokeLink.isPending} onClick={()=>issueLink.mutate()}>{issueLink.isPending?"Creating…":"Create private link"}</button><button className="gi-text-button" disabled={issueLink.isPending||revokeLink.isPending} onClick={()=>revokeLink.mutate()}>Turn off link</button></div>{privateLink&&<><input className="gi-input" readOnly value={privateLink} aria-label="Private access link" onFocus={e=>e.target.select()}/><div className="gi-form-actions"><button className="gi-button" onClick={async()=>{try{await navigator.clipboard.writeText(privateLink);setMessage("Link copied. Open it on your iPhone.");}catch{setMessage("Select the link and copy it manually.");}}}>Copy link</button>{typeof navigator.share==="function"&&<button className="gi-secondary" onClick={()=>void navigator.share({url:privateLink}).catch(()=>{})}>Share link</button>}</div></>}</details>}
           <div className="gi-heading gi-welcome"><div><div className="gi-kicker">MY PLAN</div><h2>Welcome back</h2><p>{count} of {tasks.length} tasks done · {plan.waiting.length} waiting for a reply</p></div><button className="gi-button" onClick={()=>setView("context")}><Plus size={16}/> Add update</button></div>
-          {!state.workspace.imported&&state.sourceConfigured&&<div className="gi-status"><span>Load your saved assistance plan.</span><button className="gi-button" disabled={busy} onClick={()=>importPlan.mutate()}>{importPlan.isPending?"Importing…":"Import plan"}</button></div>}
+          {!privateAccess&&!state.workspace.imported&&state.sourceConfigured&&<div className="gi-status"><span>Load your saved assistance plan.</span><button className="gi-button" disabled={busy} onClick={()=>importPlan.mutate()}>{importPlan.isPending?"Importing…":"Import plan"}</button></div>}
           <section className={"gi-start"+(plan.first?" gi-start-priority":"")}>
             <div className="gi-start-top"><span className="gi-start-label">{plan.first?<CircleAlert size={17}/>:<ClipboardList size={15}/>} {plan.first?"YOUR TOP PRIORITY":"YOUR NEXT STEP"}</span><span className="gi-start-focus">Focus: {focusLabel}</span></div>
             {plan.first?<><div className="gi-start-body"><div><p className="gi-start-reason">{plan.reason}</p><h3>{plan.first.title}</h3><p>{plan.nextStep}</p></div><div className="gi-start-actions"><button className="gi-start-button" onClick={()=>choose(plan.first!.category,plan.first!.id)}>See details <ChevronRight size={16}/></button></div></div></>:<div className="gi-start-body"><div><h3>{tasks.length?"Nothing new to do":"Tell us your goals"}</h3><p>{plan.waiting.length?"Check the projects waiting for a response.":"Update your goals or tell us what changed."}</p></div><button className="gi-start-button" onClick={openIntake}>My goals <ChevronRight size={16}/></button></div>}
