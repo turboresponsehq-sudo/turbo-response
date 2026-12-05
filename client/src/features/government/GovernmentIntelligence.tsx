@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Building2, House, GraduationCap, Landmark, ArrowUpRight, ClipboardList, Plus, MessageSquare, ShieldCheck, ArrowLeft } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 
@@ -40,6 +40,13 @@ export default function GovernmentIntelligence() {
   const addTask=trpc.governmentIntelligence.addTask.useMutation({onSuccess:r=>{update(r);setTaskTitle("");setTaskDetail("");setTaskUrl("");setAdding(false);},onError});
   const busy=importPlan.isPending||saveProfile.isPending||toggle.isPending||addNote.isPending||addTask.isPending;
   const state=q.isSuccess && q.isFetchedAfterMount ? q.data : undefined;
+  const attemptedImport=useRef(false);
+  useEffect(()=>{
+    if (state?.sourceConfigured && state.version===0 && !state.workspace.imported && !attemptedImport.current && !busy) {
+      attemptedImport.current=true;
+      importPlan.mutate();
+    }
+  },[state?.sourceConfigured,state?.version,state?.workspace.imported,busy,importPlan.mutate]);
   const tasks=state?.workspace.tasks??[];
   const count=tasks.filter(t=>t.done).length;
   const openIntake=()=>{if(state)setProfile({...state.workspace.profile,goals:[...state.workspace.profile.goals]});setView("intake");setMessage("");};
@@ -74,7 +81,7 @@ export default function GovernmentIntelligence() {
           <div><h2 className="text-2xl font-bold text-[#102640]">My opportunity plan</h2><p className="text-sm text-slate-600">{tasks.length-count} open actions · {count} completed</p></div>
           <button className={primary} onClick={()=>setView("context")}><span className="inline-flex items-center gap-2"><Plus size={17}/> Add context</span></button>
         </div>
-        {!state.workspace.imported && state.sourceConfigured && <div className={panel+" mb-4 flex flex-wrap items-center justify-between gap-3"}><div><strong>Load your saved assistance plan</strong><p className="text-sm text-slate-600">Import the approved private Google Drive plan into your account.</p></div><button disabled={busy} className={primary} onClick={()=>{setMessage("");importPlan.mutate();}}>{importPlan.isPending?"Importing…":"Import my plan"}</button></div>}
+        {!state.workspace.imported && state.sourceConfigured && <div className={panel+" mb-4 flex flex-wrap items-center justify-between gap-3"}><div><strong>Load your saved assistance plan</strong><p className="text-sm text-slate-600">Load your existing research and priorities into your account.</p></div><button disabled={busy} className={primary} onClick={()=>{setMessage("");importPlan.mutate();}}>{importPlan.isPending?"Importing…":"Import my plan"}</button></div>}
         <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
           {categories.map(c=>{const Icon=c.icon;const mine=tasks.filter(t=>t.category===c.id);const done=mine.filter(t=>t.done).length;return <button key={c.id} aria-pressed={active===c.id} onClick={()=>choose(c.id)} className={"min-w-0 rounded-xl border p-4 text-left shadow-sm transition "+(active===c.id?"border-[#102640] bg-[#102640] text-white":"border-slate-200 bg-white text-[#102640]")}>
             <Icon size={30} strokeWidth={1.6} className={active===c.id?"text-white":"text-[#16776e]"}/><h3 className="mt-3 text-sm font-bold sm:text-base">{c.name}</h3><p className={"mt-1 text-xs "+(active===c.id?"text-slate-300":"text-slate-500")}>{mine.length-done} open actions</p>
