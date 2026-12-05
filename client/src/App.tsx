@@ -3,6 +3,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { useEffect, type ReactNode } from "react";
 import { useAdminAuth } from "@/contexts/AdminAuthContext";
 import { AdminSessionGate } from "@/components/AdminSessionGate";
+import GovernmentIntelligence from "./features/government/GovernmentIntelligence";
 import { OAuthAdminGate } from "@/components/OAuthAdminGate";
 import NotFound from "@/pages/NotFound";
 import { Route, Switch, useLocation } from "wouter";
@@ -264,6 +265,7 @@ function Router() {
       
       <Route path="/admin/login" component={AdminLogin} />
       {/* Admin workflow routes - restored to specification */}
+      <Route path="/admin/government-intelligence" component={() => <AdminSessionGate><GovernmentIntelligence /></AdminSessionGate>} />
       <Route path="/admin/command-center" component={AdminCommandCenter} />
       <Route path="/admin/zakhy/add-contact" component={ProtectedAddNetworkContact} />
       <Route path="/admin/zakhy/network/:id" component={ProtectedNetworkContactDetail} />

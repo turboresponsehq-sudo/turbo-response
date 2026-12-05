@@ -1,0 +1,195 @@
+import { createHash, randomUUID } from "node:crypto";
+import { TRPCError } from "@trpc/server";
+import { sql } from "drizzle-orm";
+import { z } from "zod";
+import { adminProcedure, router } from "../_core/trpc";
+import { getDb } from "../db";
+import { exportGoogleDocAsText } from "../googleDriveService";
+
+const categories = ["housing", "business", "education", "accountability"] as const;
+const category = z.enum(categories);
+const link = z.string().max(2000).refine(s => {
+  if (!s) return true;
+  try { return ["https:", "http:"].includes(new URL(s).protocol); } catch { return false; }
+});
+const taskSchema = z.object({
+  id: z.string().min(1).max(80),
+  category,
+  title: z.string().min(1).max(240),
+  detail: z.string().max(4000),
+  url: link,
+  done: z.boolean(),
+});
+const profileSchema = z.object({
+  location: z.string().max(200),
+  objective: z.string().max(4000),
+  goals: z.array(category).max(4),
+});
+const workspaceSchema = z.object({
+  profile: profileSchema,
+  tasks: z.array(taskSchema).max(300),
+  notes: z.array(z.object({
+    id: z.string().max(80),
+    text: z.string().min(1).max(10000),
+    createdAt: z.string().max(40),
+  })).max(200),
+  imported: z.boolean(),
+});
+type Workspace = z.infer<typeof workspaceSchema>;
+const empty = (): Workspace => ({
+  profile: { location: "", objective: "", goals: [] },
+  tasks: [], notes: [], imported: false,
+});
+
+// The first release is for the single configured owner account only.
+// No user-supplied identity, document ID, or cross-workspace lookup is accepted.
+const ownerProcedure = adminProcedure.use(({ctx, next}) => {
+  const owner = process.env.GOV_INTEL_OWNER_ID;
+  if (!owner || String(ctx.user.id) !== owner) {
+    throw new TRPCError({code: "FORBIDDEN", message: "This workspace is not enabled for your account."});
+  }
+  return next({ctx});
+});
+
+async function database() {
+  const db = await getDb();
+  if (!db) throw new TRPCError({code: "SERVICE_UNAVAILABLE", message: "Workspace storage is unavailable."});
+  return db;
+}
+
+function rows(result: unknown): any[] {
+  if (Array.isArray(result)) return result;
+  return (result as {rows?: any[]})?.rows ?? [];
+}
+
+async function load(ownerId: number) {
+  const db = await database();
+  const exists = rows(await db.execute(sql`SELECT to_regclass('public.gov_intel_workspaces') AS table_name`))[0]?.table_name;
+  if (!exists) return {workspace: empty(), version: 0};
+  const record = rows(await db.execute(sql`SELECT payload, version FROM public.gov_intel_workspaces WHERE owner_id = ${ownerId}`))[0];
+  return record ? {workspace: workspaceSchema.parse(record.payload), version: Number(record.version)} : {workspace: empty(), version: 0};
+}
+
+async function save(ownerId: number, version: number, workspace: Workspace) {
+  const db = await database();
+  // Additive, isolated storage, initialized only by an authorized owner write.
+  await db.execute(sql`CREATE TABLE IF NOT EXISTS public.gov_intel_workspaces (
+    owner_id integer PRIMARY KEY, payload jsonb NOT NULL,
+    version integer NOT NULL DEFAULT 1, updated_at timestamptz NOT NULL DEFAULT now()
+  )`);
+  const payload = JSON.stringify(workspace);
+  const result = version === 0
+    ? await db.execute(sql`INSERT INTO public.gov_intel_workspaces (owner_id, payload, version) VALUES (${ownerId}, ${payload}::jsonb, 1) ON CONFLICT (owner_id) DO NOTHING RETURNING version`)
+    : await db.execute(sql`UPDATE public.gov_intel_workspaces SET payload = ${payload}::jsonb, version = version + 1, updated_at = now() WHERE owner_id = ${ownerId} AND version = ${version} RETURNING version`);
+  const saved = rows(result)[0];
+  if (!saved) throw new TRPCError({code: "CONFLICT", message: "Workspace changed. Reload before saving again."});
+  return {workspace, version: Number(saved.version)};
+}
+
+function classify(line: string, records: boolean): z.infer<typeof category> {
+  if (records || /open records|accountability|compliance audit/i.test(line)) return "accountability";
+  if (/WIOA|worksource|training|education|HOPE Grant|Career Grant|tuition|school|employment program/i.test(line)) return "education";
+  if (/small business|research credit|procurement|SAM\.gov|SBIR|business tax|AI development/i.test(line)) return "business";
+  return "housing";
+}
+
+export function parsePlan(text: string): Workspace {
+  const data = empty();
+  let records = false;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (/^\d+[.)]\s/.test(line)) records = /open records/i.test(line);
+    if (/^Goal:/i.test(line)) data.profile.objective = line.replace(/^Goal:\s*/i, "").slice(0, 4000);
+    if (!/^[☐☑□]\s*/u.test(line)) continue;
+    const detail = line.replace(/^[☐☑□]\s*/u, "").slice(0, 4000);
+    if (!detail) continue;
+    const url = (detail.match(/https?:\/\/[^\s<>|;,]+/)?.[0] ?? "").replace(/[.)]+$/, "");
+    const title = detail.split(/:\s|\s+https?:\/\/|\s*\|/)[0].slice(0, 240);
+    const cat = classify(detail, records);
+    const id = createHash("sha256").update(detail).digest("hex").slice(0, 24);
+    if (!data.tasks.some(t => t.id === id)) data.tasks.push({
+      id, category: cat, title: title || "Research opportunity", detail, url,
+      done: line.startsWith("☑"),
+    });
+  }
+  data.profile.goals = categories.filter(c => data.tasks.some(t => t.category === c));
+  data.imported = true;
+  return workspaceSchema.parse(data);
+}
+
+const starter: {category: z.infer<typeof category>; title: string; detail: string; url: string}[] = [
+  {category:"housing",title:"Check housing assistance intake",detail:"Confirm local service area, eligibility, funding and application availability.",url:"https://dca.georgia.gov/"},
+  {category:"business",title:"Review domestic R&D expense and tax credit rules",detail:"Identify potentially qualifying research activities and expenses; consult a qualified tax professional.",url:"https://www.irs.gov/"},
+  {category:"business",title:"Explore federal small-business contracts",detail:"Review solicitation requirements, certifications and deadlines.",url:"https://sam.gov/"},
+  {category:"business",title:"Explore competitive research grants",detail:"Verify technical eligibility, current solicitations and submission requirements.",url:"https://seedfund.nsf.gov/"},
+  {category:"education",title:"Check workforce training assistance",detail:"Confirm the local office, eligibility and approved training programs.",url:"https://www.worksourcegeorgia.com/"},
+  {category:"accountability",title:"Identify the agency's records and review procedures",detail:"Find official contact, records policy and applicable deadlines. No request is sent automatically.",url:"https://law.georgia.gov/"},
+];
+
+export const governmentIntelligenceRouter = router({
+  get: ownerProcedure.query(async ({ctx}) => ({
+    ...await load(ctx.user.id),
+    sourceConfigured: Boolean(process.env.GOV_INTEL_BOOTSTRAP_JSON || process.env.GOV_INTEL_SOURCE_ID),
+  })),
+  updateProfile: ownerProcedure.input(z.object({version:z.number().int().nonnegative(), profile:profileSchema})).mutation(async ({ctx,input}) => {
+    const state = await load(ctx.user.id);
+    if (state.version !== input.version) throw new TRPCError({code:"CONFLICT",message:"Reload before saving."});
+    const workspace = state.workspace;
+    workspace.profile = input.profile;
+    for (const item of starter.filter(t => input.profile.goals.includes(t.category))) {
+      const id = createHash("sha256").update(item.title).digest("hex").slice(0,24);
+      if (!workspace.tasks.some(t => t.id === id)) workspace.tasks.push({...item,id,done:false});
+    }
+    return save(ctx.user.id, state.version, workspaceSchema.parse(workspace));
+  }),
+  importPlan: ownerProcedure.mutation(async ({ctx}) => {
+    const state = await load(ctx.user.id);
+    if (state.workspace.imported) return state;
+    const seed = process.env.GOV_INTEL_BOOTSTRAP_JSON;
+    let imported: Workspace;
+    if (seed) {
+      // Private, server-only initialization snapshot. Never returned without owner authorization.
+      try {
+        if (seed.length > 150000) throw new Error("too_large");
+        imported = workspaceSchema.parse(JSON.parse(seed));
+      } catch {
+        throw new TRPCError({code:"PRECONDITION_FAILED",message:"The configured private plan could not be loaded."});
+      }
+    } else {
+      const source = process.env.GOV_INTEL_SOURCE_ID;
+      if (!source || !/^[\w-]{10,150}$/.test(source)) throw new TRPCError({code:"PRECONDITION_FAILED",message:"No approved plan source is configured."});
+      let text: string;
+      try { text = await exportGoogleDocAsText(source); }
+      catch { throw new TRPCError({code:"PRECONDITION_FAILED",message:"The existing Google Drive connection cannot read the approved plan. Reconnect Drive from Mission Control and retry."}); }
+      if (typeof text !== "string" || text.length > 150000) throw new TRPCError({code:"BAD_REQUEST",message:"Plan source is not supported."});
+      imported = parsePlan(text);
+    }
+    if (!imported.tasks.length) throw new TRPCError({code:"BAD_REQUEST",message:"No action items found in the approved plan."});
+    const current = state.workspace;
+    const combined = {...current, imported:true,
+      profile: {...current.profile, location:current.profile.location || imported.profile.location, objective:current.profile.objective || imported.profile.objective, goals:categories.filter(c => current.profile.goals.includes(c) || imported.profile.goals.includes(c))},
+      tasks:[...current.tasks, ...imported.tasks.filter(t => !current.tasks.some(old => old.id === t.id || old.title.toLowerCase() === t.title.toLowerCase()))],
+    };
+    return save(ctx.user.id, state.version, workspaceSchema.parse(combined));
+  }),
+  toggle: ownerProcedure.input(z.object({id:z.string().max(80),done:z.boolean(),version:z.number().int().nonnegative()})).mutation(async ({ctx,input}) => {
+    const state = await load(ctx.user.id);
+    if (state.version !== input.version) throw new TRPCError({code:"CONFLICT",message:"Reload before saving."});
+    if (!state.workspace.tasks.some(t => t.id === input.id)) throw new TRPCError({code:"NOT_FOUND"});
+    state.workspace.tasks = state.workspace.tasks.map(t => t.id === input.id ? {...t,done:input.done} : t);
+    return save(ctx.user.id,state.version,state.workspace);
+  }),
+  addNote: ownerProcedure.input(z.object({text:z.string().trim().min(1).max(10000),version:z.number().int().nonnegative()})).mutation(async ({ctx,input}) => {
+    const state = await load(ctx.user.id);
+    if (state.version !== input.version) throw new TRPCError({code:"CONFLICT",message:"Reload before saving."});
+    state.workspace.notes.unshift({id:randomUUID(),text:input.text,createdAt:new Date().toISOString()});
+    return save(ctx.user.id,state.version,workspaceSchema.parse(state.workspace));
+  }),
+  addTask: ownerProcedure.input(z.object({category,title:z.string().trim().min(1).max(240),detail:z.string().max(4000),url:link,version:z.number().int().nonnegative()})).mutation(async ({ctx,input}) => {
+    const state = await load(ctx.user.id);
+    if (state.version !== input.version) throw new TRPCError({code:"CONFLICT",message:"Reload before saving."});
+    const {version,...task}=input;
+    state.workspace.tasks.push({...task,id:randomUUID(),done:false});
+    return save(ctx.user.id,state.version,workspaceSchema.parse(state.workspace));
+  }),
+});
