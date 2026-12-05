@@ -23,4 +23,16 @@ describe("client priority planner",()=>{
     expect(priorityReason(task("plain"),today)).toBe("");
     expect(priorityReason(task("late",{dueDate:"2026-12-01"}),today)).toBe("Overdue");
   });
+  it("puts a recorded appeal deadline ahead of routine assigned work",()=>{
+    const p=buildPlan([task("routine",{responsibility:"client"}),task("denial",{category:"business",stage:"waiting",application:{status:"denied",appealDeadline:"2026-12-06"}})],"housing",today);
+    expect(p.first?.id).toBe("denial");expect(p.waiting).toHaveLength(0);expect(p.reason).toBe("Due soon");expect(p.nextStep).toContain("appeal deadline");
+  });
+  it("gives a next step from the saved goal without asking the client to pick",()=>{
+    const p=buildPlan([task("business",{category:"business"}),task("housing")],"housing",today);
+    expect(p.first?.id).toBe("housing");expect(p.reason).toBe("Matches your most important goal");
+  });
+  it("distinguishes a submitted application from a new lead",()=>{
+    const p=buildPlan([task("submitted",{application:{status:"applied"}})],"housing",today);
+    expect(p.nextStep).toContain("Watch your mail");
+  });
 });

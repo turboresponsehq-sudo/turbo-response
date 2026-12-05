@@ -5,7 +5,10 @@ import { z } from "zod";
 import { adminProcedure, router } from "../_core/trpc";
 import { getDb } from "../db";
 import { exportGoogleDocAsText } from "../googleDriveService";
-import { startGovernmentVoice, stopGovernmentVoice } from "./governmentVoice";
+import { startGovernmentVoice, stopGovernmentVoice, getGovernmentVoicePermission } from "./governmentVoice";
+import { buildPlan, localDate, effectiveDueDate } from "../../shared/governmentPriority";
+import { GOVERNMENT_MANUAL_VERSION } from "../../shared/governmentManual";
+import { publicProgramReferences } from "../../shared/governmentSources";
 
 const categories = ["housing", "business", "education", "accountability"] as const;
 const category = z.enum(categories);
@@ -20,6 +23,12 @@ const taskDueDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(s => {
   const d = new Date(s + "T00:00:00Z");
   return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === s;
 }, "Use a valid calendar date");
+const applicationSchema=z.object({
+  status:z.enum(["unknown","not_applied","applied","waiting","approved","denied","appealed","closed"]).default("unknown"),
+  submitted:taskDueDate.optional(), confirmation:z.string().max(300).optional(),
+  decisionDate:taskDueDate.optional(), reason:z.string().max(1500).optional(),
+  appealDeadline:taskDueDate.optional(), records:z.enum(["unknown","not_requested","requested","received"]).default("unknown"),
+});
 const taskSchema = z.object({
   id: z.string().min(1).max(80),
   category,
@@ -31,11 +40,25 @@ const taskSchema = z.object({
   priority: taskPriority.optional(),
   stage: taskStage.optional(),
   dueDate: taskDueDate.optional(),
+  application: applicationSchema.optional(),
+});
+const intakeSchema=z.object({
+  county:z.string().max(100).optional(),
+  housingSituation:z.string().max(300).optional(),
+  preferredAreas:z.string().max(300).optional(),
+  householdSize:z.number().int().min(1).max(30).optional(),
+  monthlyIncome:z.string().max(100).optional(),
+  employment:z.string().max(200).optional(),
+  education:z.string().max(300).optional(),
+  business:z.string().max(300).optional(),
+  needsBy:taskDueDate.optional(),
+  barriers:z.string().max(1000).optional(),
 });
 const profileSchema = z.object({
   location: z.string().max(200),
   objective: z.string().max(4000),
   goals: z.array(category).max(4),
+  intake: intakeSchema.optional(),
 });
 const workspaceSchema = z.object({
   profile: profileSchema,
@@ -138,22 +161,55 @@ const starter: {category: z.infer<typeof category>; title: string; detail: strin
   {category:"accountability",title:"Identify the agency's records and review procedures",detail:"Find official contact, records policy and applicable deadlines. No request is sent automatically.",url:"https://law.georgia.gov/"},
 ];
 
+// Build a fresh, bounded, owner-scoped snapshot. The dashboard and voice
+// agree on the same priority calculation. No private details leave the server
+// without an explicit voice-start request and the appropriate sharing choice.
+function applicationBrief(application:Workspace["tasks"][number]["application"]){
+  if(!application)return null;
+  const {confirmation,reason,...rest}=application;
+  return {...rest,reason:reason?.slice(0,300)};
+}
+function voiceSnapshot(workspace:Workspace,sharePlan:boolean){
+  const pending=workspace.tasks.filter(t=>!t.done);
+  const today=localDate();
+  const focus=workspace.profile.goals[0];
+  const plan=buildPlan(workspace.tasks,focus,today);
+  const ranked=[...plan.client,...plan.research].filter(t=>t.id!==plan.first?.id);
+  const top=plan.first;
+  return {
+    manualVersion:GOVERNMENT_MANUAL_VERSION,asOf:today,focus:focus??null,
+    total:workspace.tasks.length,complete:plan.completed,waiting:plan.waiting.length,
+    topPriority:top?{id:top.id,title:top.title,category:top.category,reason:plan.reason,
+      suggested:plan.suggested,nextStep:plan.nextStep,stage:top.stage??"queued",dueDate:effectiveDueDate(top)??null,
+      ...(sharePlan?{detail:top.detail.slice(0,1000),source:top.url,application:applicationBrief(top.application),references:publicProgramReferences(top.title)}:{})
+    }:null,
+    nextTasks:ranked.slice(0,12).map(t=>({title:t.title,category:t.category,priority:t.priority??"normal",dueDate:effectiveDueDate(t)??null,stage:t.stage??"queued",responsibility:t.responsibility??null})),
+    projects:categories.map(category=>({category,open:pending.filter(t=>t.category===category).length})),
+    details:sharePlan?{
+      profile:workspace.profile,
+      tasks:pending.slice(0,28).map(t=>({title:t.title,detail:t.detail.slice(0,350),source:t.url.slice(0,400),application:applicationBrief(t.application),references:publicProgramReferences(t.title)})),
+      recentUpdates:workspace.notes.slice(0,3).map(n=>({date:n.createdAt,text:n.text.slice(0,500)})),
+      limits:"Saved user information and research leads, not verified eligibility. Some details shortened. No live web or mailbox access."
+    }:undefined
+  };
+}
 export const governmentIntelligenceRouter = router({
   voiceStart: ownerProcedure.input(z.object({sdp:z.string().min(10).max(50000).refine(s=>s.startsWith("v=0")),sharePlan:z.boolean().default(false)})).mutation(async ({ctx,input})=>{
     const {workspace}=await load(ctx.user.id);
-    const pending=workspace.tasks.filter(t=>!t.done);
-    const summary={focus:workspace.profile.goals[0]??null,total:workspace.tasks.length,complete:workspace.tasks.length-pending.length,projects:categories.map(category=>({category,open:pending.filter(t=>t.category===category).length})),actions:pending.slice(0,28).map(t=>({title:t.title,category:t.category,priority:t.priority??"normal",dueDate:t.dueDate??null,stage:t.stage??"queued",responsibility:t.responsibility??"research"}))};
-    // Optional plan details are shared only after the owner explicitly chooses
-    // to include them for this voice session. No emails, files or other accounts.
-    const details=input.sharePlan?{
-      goals:workspace.profile.goals,
-      location:workspace.profile.location.slice(0,200),
-      objective:workspace.profile.objective.slice(0,1500),
-      tasks:pending.slice(0,28).map(t=>({title:t.title,detail:t.detail.slice(0,280),source:t.url.slice(0,300)})),
-      recentUpdates:workspace.notes.slice(0,3).map(n=>({date:n.createdAt,text:n.text.slice(0,500)})),
-      limits:"Saved plan only. Some details may be shortened. This is not a live search or complete account history."
-    }:undefined;
-    return startGovernmentVoice(ctx.user.id,input.sdp,{...summary,details});
+    return startGovernmentVoice(ctx.user.id,input.sdp,voiceSnapshot(workspace,input.sharePlan),input.sharePlan);
+  }),
+  voiceReadPlan:ownerProcedure.query(async ({ctx})=>{
+    const permission=getGovernmentVoicePermission(ctx.user.id);
+    if(permission===undefined)throw new TRPCError({code:"PRECONDITION_FAILED",message:"Start a voice call first."});
+    const {workspace}=await load(ctx.user.id);
+    return voiceSnapshot(workspace,permission);
+  }),
+  saveApplication:ownerProcedure.input(z.object({id:z.string().max(80),version:z.number().int().nonnegative(),application:applicationSchema})).mutation(async ({ctx,input})=>{
+    const state=await load(ctx.user.id);
+    if(state.version!==input.version)throw new TRPCError({code:"CONFLICT",message:"Reload before saving."});
+    if(!state.workspace.tasks.some(t=>t.id===input.id))throw new TRPCError({code:"NOT_FOUND"});
+    state.workspace.tasks=state.workspace.tasks.map(t=>t.id===input.id?{...t,application:input.application,...(input.application.status==="denied"&&input.application.appealDeadline?{done:false}: {})}:t);
+    return save(ctx.user.id,state.version,workspaceSchema.parse(state.workspace));
   }),
   voiceStop: ownerProcedure.mutation(({ctx})=>stopGovernmentVoice(ctx.user.id)),
   get: ownerProcedure.query(async ({ctx}) => ({
