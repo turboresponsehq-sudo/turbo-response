@@ -9,6 +9,7 @@ import { startGovernmentVoice, stopGovernmentVoice, getGovernmentVoicePermission
 import { buildPlan, localDate, effectiveDueDate } from "../../shared/governmentPriority";
 import { GOVERNMENT_MANUAL_VERSION } from "../../shared/governmentManual";
 import { publicProgramReferences } from "../../shared/governmentSources";
+import { authenticateGovernmentClient, clientTableExists, inviteGovernmentClient, claimGovernmentClient, loginGovernmentClient, clearClientSession, revokeGovernmentClient, sendGovernmentIntakeEmails } from "./governmentClientAccess";
 
 const categories = ["housing", "business", "education", "accountability"] as const;
 const category = z.enum(categories);
@@ -86,6 +87,11 @@ const accessHash=(token:string)=>createHash("sha256").update(token).digest("hex"
 const privateLinkError=()=>new TRPCError({code:"UNAUTHORIZED",message:"This private link has expired or was replaced. Create a new link from your signed-in workspace."});
 // This identity is available ONLY to this router, never global admin authentication.
 const ownerProcedure=publicProcedure.use(async ({ctx,next})=>{
+  ctx.res.setHeader("Cache-Control","private, no-store");
+  if(ctx.req.headers["x-government-client"]==="1"){
+    const id=await authenticateGovernmentClient(ctx);
+    return next({ctx:{...ctx,ownerId:-id,linkAccess:true}});
+  }
   const ownerId=Number(process.env.GOV_INTEL_OWNER_ID);
   if(!Number.isSafeInteger(ownerId)||ownerId<1)throw privateLinkError();
   ctx.res.setHeader("Cache-Control","private, no-store");
@@ -116,6 +122,11 @@ function rows(result: unknown): any[] {
 
 async function load(ownerId: number) {
   const db = await database();
+  if(ownerId<0){
+    const record=rows(await db.execute(sql`SELECT payload,version FROM public.gov_intel_clients WHERE id=${-ownerId} AND status='active'`))[0];
+    if(!record)throw new TRPCError({code:"UNAUTHORIZED"});
+    return {workspace:workspaceSchema.parse(record.payload),version:Number(record.version)};
+  }
   const exists = rows(await db.execute(sql`SELECT to_regclass('public.gov_intel_workspaces') AS table_name`))[0]?.table_name;
   if (!exists) return {workspace: empty(), version: 0};
   const record = rows(await db.execute(sql`SELECT payload, version FROM public.gov_intel_workspaces WHERE owner_id = ${ownerId}`))[0];
@@ -124,6 +135,11 @@ async function load(ownerId: number) {
 
 async function save(ownerId: number, version: number, workspace: Workspace) {
   const db = await database();
+  if(ownerId<0){
+    const record=rows(await db.execute(sql`UPDATE public.gov_intel_clients SET payload=${JSON.stringify(workspace)}::jsonb,version=version+1,updated_at=now() WHERE id=${-ownerId} AND status='active' AND version=${version} RETURNING version`))[0];
+    if(!record)throw new TRPCError({code:"CONFLICT",message:"Reload your plan before saving."});
+    return {workspace,version:Number(record.version)};
+  }
   // Additive, isolated storage, initialized only by an authorized owner write.
   await db.execute(sql`CREATE TABLE IF NOT EXISTS public.gov_intel_workspaces (
     owner_id integer PRIMARY KEY, payload jsonb NOT NULL,
@@ -253,6 +269,12 @@ export const governmentIntelligenceRouter = router({
     const saved=rows(await db.execute(sql`INSERT INTO public.gov_intel_service_requests (id,reference,payload)
       VALUES (${requestId}::uuid,${reference},${JSON.stringify(payload)}::jsonb)
       ON CONFLICT (id) DO NOTHING RETURNING reference`));
+    if(saved.length){
+      let outcome:{owner:string;client:string}={owner:"failed",client:"failed"};
+      try{outcome=await sendGovernmentIntakeEmails(payload.email,payload.name,reference);}catch{}
+      // A delivery problem never changes a successful intake into a failure.
+      try{await db.execute(sql`UPDATE public.gov_intel_service_requests SET payload=payload||${JSON.stringify({emailDelivery:outcome})}::jsonb WHERE id=${requestId}::uuid`);}catch{}
+    }
     return {received:true,reference:saved[0]?.reference??null};
   }),
   listServiceRequests:ownerAdmin.query(async ({ctx})=>{
@@ -261,7 +283,24 @@ export const governmentIntelligenceRouter = router({
     const exists=rows(await db.execute(sql`SELECT to_regclass('public.gov_intel_service_requests') AS table_name`))[0]?.table_name;
     if(!exists)return [];
     const result=rows(await db.execute(sql`SELECT id,reference,payload,created_at FROM public.gov_intel_service_requests ORDER BY created_at DESC LIMIT 100`));
-    return result.map(r=>({id:String(r.id),reference:String(r.reference),createdAt:new Date(r.created_at).toISOString(),request:requestSchema.omit({requestId:true,website:true}).parse(r.payload)}));
+    const clients=await clientTableExists()?rows(await db.execute(sql`SELECT request_id,status FROM public.gov_intel_clients`)):[];
+    return result.map(r=>({id:String(r.id),reference:String(r.reference),createdAt:new Date(r.created_at).toISOString(),request:requestSchema.omit({requestId:true,website:true}).parse(r.payload),portalStatus:String(clients.find(c=>String(c.request_id)===String(r.id))?.status??"not invited"),emailDelivery:r.payload?.emailDelivery??null}));
+  }),
+  inviteServiceClient:ownerAdmin.input(z.object({id:z.string().uuid(),channel:z.enum(["email","text"])})).mutation(async ({ctx,input})=>{
+    ctx.res.setHeader("Cache-Control","private, no-store");
+    const db=await database();
+    const row=rows(await db.execute(sql`SELECT payload FROM public.gov_intel_service_requests WHERE id=${input.id}::uuid`))[0];
+    if(!row)throw new TRPCError({code:"NOT_FOUND"});
+    const request=requestSchema.omit({requestId:true,website:true}).parse(row.payload);
+    const map={housing:"housing",bills:"housing",food:"housing",school:"education",work:"education",business:"business",denial:"accountability",other:"accountability"} as const;
+    const goals=Array.from(new Set(request.needs.map(n=>map[n])));
+    const workspace:Workspace={profile:{location:request.location,objective:request.situation||"Find relevant resources and next steps.",goals,intake:request.deadline?{needsBy:request.deadline}:{}},tasks:goals.map(g=>({id:randomUUID(),category:g,title:"Review "+({housing:"housing and assistance",education:"school and jobs",business:"business opportunities",accountability:"government records and review options"}[g]),detail:"Confirm the relevant program, service area, requirements and next step with Turbo Response. No application has been submitted.",url:"",done:false,responsibility:"research",stage:"queued"})),notes:[],imported:true};
+    return inviteGovernmentClient(input.id,request.email,workspaceSchema.parse(workspace),input.channel);
+  }),
+  revokeServiceClient:ownerAdmin.input(z.object({id:z.string().uuid()})).mutation(({input})=>revokeGovernmentClient(input.id)),
+  clientClaim:publicProcedure.input(z.object({token:z.string().regex(/^[a-f0-9]{64}$/),password:z.string().min(8).max(72)})).mutation(({ctx,input})=>claimGovernmentClient(ctx,input.token,input.password)),
+  clientLogin:publicProcedure.input(z.object({email:z.string().email().max(254),password:z.string().min(1).max(72)})).mutation(({ctx,input})=>loginGovernmentClient(ctx,input.email,input.password)),
+  clientLogout:publicProcedure.mutation(({ctx})=>{clearClientSession(ctx);return {success:true};
   }),
 
   createPrivateLink:ownerAdmin.mutation(async ({ctx})=>{
@@ -285,6 +324,7 @@ export const governmentIntelligenceRouter = router({
 
   voiceStart: ownerProcedure.input(z.object({sdp:z.string().min(10).max(50000).refine(s=>s.startsWith("v=0")),sharePlan:z.boolean().default(false)})).mutation(async ({ctx,input})=>{
     const {workspace}=await load(ctx.ownerId);
+    if(ctx.ownerId<0)throw new TRPCError({code:"FORBIDDEN",message:"Client voice access is not enabled yet."});
     return startGovernmentVoice(ctx.ownerId,input.sdp,voiceSnapshot(workspace,input.sharePlan),input.sharePlan);
   }),
   voiceReadPlan:ownerProcedure.query(async ({ctx})=>{
@@ -303,7 +343,7 @@ export const governmentIntelligenceRouter = router({
   voiceStop: ownerProcedure.mutation(({ctx})=>stopGovernmentVoice(ctx.ownerId)),
   get: ownerProcedure.query(async ({ctx}) => ({
     ...await load(ctx.ownerId),
-    sourceConfigured: Boolean(process.env.GOV_INTEL_BOOTSTRAP_JSON || process.env.GOV_INTEL_SOURCE_ID),
+    sourceConfigured: ctx.ownerId>0 && Boolean(process.env.GOV_INTEL_BOOTSTRAP_JSON || process.env.GOV_INTEL_SOURCE_ID),
   })),
   updateProfile: ownerProcedure.input(z.object({version:z.number().int().nonnegative(), profile:profileSchema})).mutation(async ({ctx,input}) => {
     const state = await load(ctx.ownerId);
