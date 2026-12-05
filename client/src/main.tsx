@@ -36,7 +36,9 @@ const trpcClient = trpc.createClient({
         const adminSessionHeader = getAdminSessionAuthorizationHeader();
         const requestUrl=typeof input==="string"?input:input instanceof URL?input.href:input.url;
         const governmentRequest=/\/api\/trpc\/governmentIntelligence\./.test(requestUrl);
-        if(isGovernmentPrivatePath()&&governmentRequest){
+        if(/^\/government\/client\/?$/.test(window.location.pathname)&&governmentRequest){
+          headers.set("X-Government-Client","1");
+        }else if(isGovernmentPrivatePath()&&governmentRequest){
           const token=governmentAccessToken();
           if(token)headers.set("X-Government-Access",token);
         }else Object.entries(adminSessionHeader).forEach(([name, value]) => headers.set(name, value));
