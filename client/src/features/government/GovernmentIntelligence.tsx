@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Building2, House, GraduationCap, Landmark, ArrowUpRight, ClipboardList, Plus, MessageSquare, ShieldCheck, ArrowLeft, LayoutDashboard, ChevronRight, LockKeyhole, ArrowRight } from "lucide-react";
+import { Building2, House, GraduationCap, Landmark, ArrowUpRight, ClipboardList, Plus, MessageSquare, ShieldCheck, ArrowLeft, LayoutDashboard, ChevronRight, LockKeyhole } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import "./GovernmentIntelligence.css";
 
@@ -80,11 +80,10 @@ export default function GovernmentIntelligence() {
           {!state.workspace.imported&&state.sourceConfigured&&<div className="gi-status"><span>Load your saved assistance plan.</span><button className="gi-button" disabled={busy} onClick={()=>importPlan.mutate()}>{importPlan.isPending?"Importing…":"Import plan"}</button></div>}
           <div className="gi-projects">{categories.map(c=>{const Icon=c.icon;const all=tasks.filter(t=>t.category===c.id);const done=all.filter(t=>t.done).length;return <button key={c.id} className="gi-project" onClick={()=>choose(c.id)}><div className="gi-project-top"><div className="gi-icon-tile"><Icon size={24} strokeWidth={1.65}/></div><ChevronRight className="gi-arrow" size={17}/></div><h3>{c.name}</h3><div className="gi-count">{all.length-done} open actions</div><div className="gi-progress" aria-hidden="true"><span style={{width:all.length?100*done/all.length+"%":"0%"}}/></div></button>})}</div>
           <section className="gi-panel">
-            <div className="gi-panel-heading"><h2>Next actions</h2><span className="gi-sub">Your starting points</span></div>
+            <div className="gi-panel-heading"><h2>Next actions</h2><span className="gi-sub">Open a project</span></div>
             {next.length===0&&<div className="gi-empty">Complete your intake to find research leads.</div>}
             {next.map(t=><div className="gi-next-row" key={t.id}><button onClick={()=>choose(t.category)}><div className="gi-next-copy"><strong>{t.title}</strong><span>{categories.find(c=>c.id===t.category)?.name}</span></div><ChevronRight className="gi-arrow" size={18}/></button></div>)}
           </section>
-          <div className="gi-quick"><button className="gi-quick-button" onClick={openIntake}><span className="gi-icon-tile"><ClipboardList size={22}/></span><div><strong>My intake</strong><small>Update your goals</small></div><ArrowRight className="gi-arrow" size={16}/></button><button className="gi-quick-button" onClick={()=>setView("context")}><span className="gi-icon-tile"><MessageSquare size={22}/></span><div><strong>Context inbox</strong><small>{state.workspace.notes.length} saved notes</small></div><ArrowRight className="gi-arrow" size={16}/></button></div>
         </>}
         {state&&view==="project"&&<>
           <button className="gi-text-button" onClick={()=>{setView("home");setAdding(false);setMessage("");}}><ArrowLeft size={15}/> All projects</button>
