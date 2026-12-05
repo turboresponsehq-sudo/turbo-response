@@ -75,7 +75,7 @@ async function startServer() {
   // Private government pages must not retain stale HTML or send referrers.
   app.use((req,res,next)=>{
     const requestPath=req.path;
-    if (/^\/(?:admin\/government-intelligence|government-access)\/?$/.test(requestPath)) {
+    if (/^\/(?:admin\/government-intelligence|admin\/government-requests|government-access)\/?$/.test(requestPath)) {
       res.setHeader("Cache-Control","private, no-store, max-age=0");
       res.setHeader("Referrer-Policy","no-referrer");
       res.setHeader("X-Robots-Tag","noindex, nofollow, noarchive");
