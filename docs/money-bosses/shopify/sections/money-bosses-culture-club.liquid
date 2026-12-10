@@ -1,0 +1,53 @@
+{% liquid
+  assign mb_form_id = 'CultureClub-' | append: section.id
+%}
+<section id="culture-club" class="mb-club" aria-labelledby="mb-title-{{ section.id }}">
+  <div class="mb-club__inner">
+    <div class="mb-club__copy">
+      <p class="mb-club__kicker">MONEY BOSSES / CULTURE CLUB</p>
+      <h2 id="mb-title-{{ section.id }}">THE BRAND YOU WEAR.<br>THE WORLD YOU BELONG TO.</h2>
+      <p>For the people who know the culture, and the next generation carrying it forward.</p>
+      <p>Get Atlanta Archives stories, behind-the-scenes content, private updates and early collection previews.</p>
+    </div>
+    <div class="mb-club__signup">
+      {% form 'customer', id: mb_form_id %}
+        <input type="hidden" name="contact[tags]" value="newsletter,culture-club-interest,atlanta-archives">
+        {% if form.posted_successfully? %}
+          <p role="status" class="mb-club__status" tabindex="-1">You're on the list. Look out for Money Bosses updates. Verified membership cards are issued separately.</p>
+        {% else %}
+          <h3>JOIN THE CULTURE</h3>
+          {% if form.errors %}
+            <div role="alert" class="mb-club__status">{{ form.errors | default_errors }}</div>
+          {% endif %}
+          <label for="mb-email-{{ section.id }}">Email address</label>
+          <input id="mb-email-{{ section.id }}" name="contact[email]" type="email" autocomplete="email" autocapitalize="off" spellcheck="false" required value="{{ form.email | escape }}" placeholder="Your email address">
+          <p class="mb-club__consent">By joining, you agree to receive Money Bosses marketing emails. Unsubscribe anytime. {% if shop.privacy_policy.url != blank %}<a href="{{ shop.privacy_policy.url }}">Privacy policy</a>.{% endif %}</p>
+          <button type="submit">JOIN CULTURE CLUB <span aria-hidden="true">↗</span></button>
+          <p class="mb-club__fine">Email signup is not a verified premium membership or digital card.</p>
+        {% endif %}
+      {% endform %}
+    </div>
+  </div>
+</section>
+{% style %}
+  .mb-club { background:#141210;color:#f6ebd9;padding:clamp(36px,7vw,92px) 22px; }
+  .mb-club__inner { max-width:1120px;margin:auto;display:grid;grid-template-columns:1.2fr 1fr;gap:clamp(24px,5vw,80px);align-items:center; }
+  .mb-club__kicker { font-size:12px;letter-spacing:.18em;font-weight:700;color:#e3c8a2; }
+  .mb-club h2 { color:inherit;font-size:clamp(30px,5vw,58px);line-height:1.04;letter-spacing:-.035em;margin:18px 0; font-weight:800; }
+  .mb-club p { color:inherit;line-height:1.6; }
+  .mb-club__signup { border:1px solid #6d6050;padding:clamp(20px,4vw,36px); }
+  .mb-club__signup h3 { color:inherit;font-size:21px;margin:0 0 20px; }
+  .mb-club label { display:block;font-size:14px;margin-bottom:8px; }
+  .mb-club input[type=email] { width:100%;min-height:50px;padding:12px;border:1px solid #c5b39a;background:#211e19;color:#fff8eb;font:inherit;box-sizing:border-box;border-radius:0; }
+  .mb-club input::placeholder { color:#c5b39a; }
+  .mb-club button { width:100%;min-height:52px;border:0;background:#f3e8d4;color:#15110e;font:inherit;font-weight:800;cursor:pointer;padding:14px; }
+  .mb-club button span { margin-left:8px; }
+  .mb-club__consent,.mb-club__fine { font-size:12px; }
+  .mb-club a { color:inherit;text-decoration:underline; }
+  .mb-club :focus-visible { outline:3px solid #e3c8a2;outline-offset:4px; }
+  .mb-club__status { border-left:3px solid #e3c8a2;padding:12px; }
+  @media(max-width:700px) { .mb-club__inner { grid-template-columns:1fr; } }
+{% endstyle %}
+{% schema %}
+{"name":"Money Bosses Culture Club","settings":[],"presets":[{"name":"Money Bosses Culture Club"}]}
+{% endschema %}
