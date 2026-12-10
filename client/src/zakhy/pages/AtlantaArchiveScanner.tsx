@@ -9,7 +9,7 @@ const ARCHIVES = [
 ] as const;
 
 type Archive = typeof ARCHIVES[number];
-type Target = { archive: Archive; descriptors: any };
+type Target = { archive: Archive; descriptors: any[] };
 const STORY = "/zakhybuildsai/portfolio/story-of-atlanta";
 
 let enginePromise: Promise<any> | undefined;
@@ -44,46 +44,64 @@ async function loadArtwork(cv: any, archive: Archive): Promise<Target> {
     i.src = archive.image;
   });
   const canvas = document.createElement("canvas");
-  const scale = Math.min(1, 850 / Math.max(img.naturalWidth, img.naturalHeight));
-  canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
-  canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
-  canvas.getContext("2d")!.drawImage(img, 0, 0, canvas.width, canvas.height);
-  const mat = cv.imread(canvas), gray = new cv.Mat(), mask = new cv.Mat();
-  const kp = new cv.KeyPointVector(), descriptors = new cv.Mat(), orb = new cv.ORB(1400);
+  const descriptors: any[] = [];
   try {
-    cv.cvtColor(mat, gray, cv.COLOR_RGBA2GRAY);
-    orb.detectAndCompute(gray, mask, kp, descriptors);
-    if (descriptors.empty()) throw new Error("No usable artwork features");
+    for (const side of [350, 550, 850]) {
+      const scale = Math.min(1, side / Math.max(img.naturalWidth, img.naturalHeight));
+      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      canvas.getContext("2d")!.drawImage(img, 0, 0, canvas.width, canvas.height);
+      const mat = cv.imread(canvas), gray = new cv.Mat(), mask = new cv.Mat();
+      const kp = new cv.KeyPointVector(), des = new cv.Mat(), orb = new cv.ORB(1500);
+      let retained = false;
+      try {
+        cv.cvtColor(mat, gray, cv.COLOR_RGBA2GRAY);
+        orb.detectAndCompute(gray, mask, kp, des);
+        if (!des.empty()) { descriptors.push(des); retained = true; }
+      } finally {
+        if (!retained) des.delete();
+        mat.delete(); gray.delete(); mask.delete(); kp.delete(); orb.delete();
+      }
+    }
+    if (!descriptors.length) throw new Error("No usable artwork features");
     return { archive, descriptors };
-  } catch (e) { descriptors.delete(); throw e; }
-  finally { mat.delete(); gray.delete(); mask.delete(); kp.delete(); orb.delete(); }
+  } catch (e) {
+    descriptors.forEach(d => d.delete());
+    throw e;
+  }
 }
 
 function rankFrame(cv: any, canvas: HTMLCanvasElement, targets: Target[]) {
   const frame = cv.imread(canvas), gray = new cv.Mat(), mask = new cv.Mat();
-  const orb = new cv.ORB(1200), kp = new cv.KeyPointVector(), des = new cv.Mat();
+  const orb = new cv.ORB(1500), kp = new cv.KeyPointVector(), des = new cv.Mat();
   try {
     cv.cvtColor(frame, gray, cv.COLOR_RGBA2GRAY);
     orb.detectAndCompute(gray, mask, kp, des);
     if (des.empty() || des.rows < 2) return [];
-    return targets.map((target) => {
-      const matcher = new cv.BFMatcher(cv.NORM_HAMMING, false);
-      const matches = new cv.DMatchVectorVector();
-      let good = 0;
-      try {
-        matcher.knnMatch(target.descriptors, des, matches, 2);
-        for (let i = 0; i < matches.size(); i++) {
-          const pair = matches.get(i);
+    const matcher = new cv.BFMatcher(cv.NORM_HAMMING, false);
+    try {
+      return targets.map(target => {
+        let best = 0;
+        for (const reference of target.descriptors) {
+          const matches = new cv.DMatchVectorVector();
+          let good = 0;
           try {
-            if (pair.size() >= 2) {
-              const a = pair.get(0), b = pair.get(1);
-              if (a.distance < 0.72 * b.distance && a.distance < 72) good++;
+            matcher.knnMatch(reference, des, matches, 2);
+            for (let i = 0; i < matches.size(); i++) {
+              const pair = matches.get(i);
+              try {
+                if (pair.size() >= 2) {
+                  const a = pair.get(0), b = pair.get(1);
+                  if (a.distance < 0.72 * b.distance && a.distance < 72) good++;
+                }
+              } finally { pair.delete(); }
             }
-          } finally { pair.delete(); }
+            best = Math.max(best, good);
+          } finally { matches.delete(); }
         }
-        return { archive: target.archive, good };
-      } finally { matches.delete(); matcher.delete(); }
-    }).sort((a,b) => b.good - a.good);
+        return { archive: target.archive, good: best };
+      });
+    } finally { matcher.delete(); }
   } finally { frame.delete(); gray.delete(); mask.delete(); kp.delete(); des.delete(); orb.delete(); }
 }
 
@@ -120,7 +138,7 @@ export default function AtlantaArchiveScanner() {
     loadEngine().then(async cv => {
       const loaded = await Promise.all(ARCHIVES.map(a => loadArtwork(cv, a).catch(() => null)));
       const valid = loaded.filter((t): t is Target => t !== null);
-      if (cancelled) { valid.forEach(t => t.descriptors.delete()); return; }
+      if (cancelled) { valid.forEach(t => t.descriptors.forEach(d => d.delete())); return; }
       refs.current = valid;
       setEngine(cv);
       setReady(valid.length);
@@ -132,7 +150,7 @@ export default function AtlantaArchiveScanner() {
       cameraAttempt.current++;
       stream.current?.getTracks().forEach(t => t.stop());
       stream.current = null;
-      refs.current.forEach(t => t.descriptors.delete());
+      refs.current.forEach(t => t.descriptors.forEach(d => d.delete()));
       refs.current = [];
     };
   }, []);
@@ -156,7 +174,7 @@ export default function AtlantaArchiveScanner() {
       video.current.srcObject = next;
       await video.current.play();
       if (!mounted.current || attempt !== cameraAttempt.current) { next.getTracks().forEach(t => t.stop()); return; }
-      setCameraOn(true); setStatus("Hold the printed artwork steady inside the frame.");
+      setCameraOn(true); setStatus("Move close enough for the printed photo to fill the guide. Hold steady.");
     } catch {
       next?.getTracks().forEach(t => t.stop());
       if (mounted.current && attempt === cameraAttempt.current) {
@@ -174,10 +192,20 @@ export default function AtlantaArchiveScanner() {
       const v = video.current;
       if (!v || v.readyState < 2 || !v.videoWidth) return;
       try {
-        canvas.width = 640;
-        canvas.height = Math.max(1, Math.round(640 * v.videoHeight / v.videoWidth));
-        ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
-        const ranked = rankFrame(engine, canvas, refs.current);
+        const results = new Map<string, { archive: Archive; good: number }>();
+        // Check the whole frame and two centered regions at usable resolution.
+        // A near match never bypasses the margin or consecutive-frame guards.
+        for (const fraction of [1, .7, .5]) {
+          const w = Math.round(v.videoWidth * fraction), h = Math.round(v.videoHeight * fraction);
+          const x = Math.round((v.videoWidth - w) / 2), y = Math.round((v.videoHeight - h) / 2);
+          canvas.width = 640;
+          canvas.height = Math.max(1, Math.round(640 * h / w));
+          ctx.drawImage(v, x, y, w, h, 0, 0, canvas.width, canvas.height);
+          for (const candidate of rankFrame(engine, canvas, refs.current)) {
+            if (candidate.good > (results.get(candidate.archive.id)?.good ?? -1)) results.set(candidate.archive.id, candidate);
+          }
+        }
+        const ranked = [...results.values()].sort((a,b) => b.good - a.good);
         const best = ranked[0], second = ranked[1]?.good ?? 0;
         if (!best || best.good < 20 || best.good < second * 1.35 || best.good - second < 6) {
           last.current = { id: "", count: 0 };
@@ -188,7 +216,7 @@ export default function AtlantaArchiveScanner() {
           stopCamera(); setSelection(best.archive); setRecognized(true); setStatus("Archive unlocked.");
         }
       } catch { stopCamera(); setStatus("Scanner stopped. You can still choose an archive below."); }
-    }, 650);
+    }, 1100);
     return () => window.clearInterval(timer);
   }, [engine, cameraOn]);
 
@@ -218,6 +246,7 @@ export default function AtlantaArchiveScanner() {
           <div style={{ letterSpacing: 2, fontSize: 12, color: "#e0c69c" }}>{recognized ? "ARCHIVE UNLOCKED" : "ATLANTA ARCHIVES"}</div>
           <h2 style={{ fontSize: 36, margin: "12px 0 5px" }}>{selection.name}</h2>
           <p style={{ fontSize: 14 }}>{selection.subtitle}</p>
+          <img src={selection.image} alt={selection.name + " archival photograph"} style={{ display: "block", width: "100%", maxHeight: 540, objectFit: "contain", background: "#11100e", margin: "18px 0" }} />
           <p style={{ lineHeight: 1.6 }}>{selection.copy}</p>
           <a style={buttonStyle} href={STORY}>EXPLORE THE STORY OF ATLANTA</a>
           <button style={{ ...buttonStyle, background: "transparent", color: "#f3e8d4", marginTop: 12 }} onClick={() => { setSelection(null); setRecognized(false); }}>BACK TO ARCHIVES</button>
@@ -232,6 +261,12 @@ export default function AtlantaArchiveScanner() {
               <span style={{ display: "block", fontSize: 13, marginTop: 6 }}>{archive.subtitle}</span>
             </button>)}
           </div>
+        </section>
+        <section aria-label="Culture Club" style={{ marginTop: 32, border: "1px solid #4a433a", padding: 20 }}>
+          <div style={{ letterSpacing: 2, fontSize: 12, color: "#e0c69c" }}>MONEY BOSSES / CULTURE CLUB</div>
+          <h2 style={{ fontSize: 26 }}>THE BRAND YOU WEAR.<br/>THE WORLD YOU BELONG TO.</h2>
+          <p>Discover stories, private updates and early collection previews. Email signup is separate from verified premium membership.</p>
+          <a style={buttonStyle} href="https://moneybossesatl.com/#culture-club">EXPLORE CULTURE CLUB ↗</a>
         </section>
         <footer style={{ marginTop: 32, textAlign: "center", fontSize: 13 }}>
           <a href="https://moneybossesatl.com" style={{ color: "#f3e8d4" }}>Visit Money Bosses</a>
