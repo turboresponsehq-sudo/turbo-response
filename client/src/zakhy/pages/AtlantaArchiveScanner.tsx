@@ -226,7 +226,7 @@ export default function AtlantaArchiveScanner() {
     <main style={{ minHeight: "100vh", background: "#11100e", color: "#f3e8d4", fontFamily: "Arial, sans-serif", padding: "30px 18px 60px" }}>
       <div style={{ maxWidth: 680, margin: "auto" }}>
         <header style={{ textAlign: "center", padding: "22px 0 30px" }}>
-          <div style={{ fontSize: 14, letterSpacing: 3, fontWeight: 800 }}>MONEY BOSSES</div>
+          <img src="/money-bosses/official-wordmark.png" alt="Money Bosses" style={{ width: "min(82%, 300px)", height: "auto", display: "block", margin: "0 auto 24px" }} />
           <h1 style={{ fontSize: "clamp(38px, 8vw, 68px)", lineHeight: .95, margin: "16px 0", letterSpacing: -2 }}>WEAR THE<br/>STORY.</h1>
           <p style={{ letterSpacing: 2, fontSize: 12 }}>ATLANTA ARCHIVES · A TRIBUTE TO OUR OGs</p>
         </header>
