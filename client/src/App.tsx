@@ -329,7 +329,7 @@ function App() {
           <TooltipProvider>
             <Toaster />
             <Router />
-            {!isCreatorChatPath && !/^\/(?:admin\/government-intelligence|admin\/government-requests|government-access|government(?:\/intake|\/client)?)\/?$/.test(location) && <FloatingChatWidget />}
+            {!isCreatorChatPath && location.replace(/\/$/, "") !== "/atlanta-archives" && !/^\/(?:admin\/government-intelligence|admin\/government-requests|government-access|government(?:\/intake|\/client)?)\/?$/.test(location) && <FloatingChatWidget />}
           </TooltipProvider>
         </ThemeProvider>
       </AdminAuthProvider>
