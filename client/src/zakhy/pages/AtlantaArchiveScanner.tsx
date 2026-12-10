@@ -1,439 +1,276 @@
-
 import { useEffect, useRef, useState } from "react";
 
 declare global { interface Window { cv: any; } }
 
-const SLOTS = [
-  { id: "1", name: "Archive 01 — Red Shirt" },
-  { id: "2", name: "Archive 02 — Wicker Chair / Jets" },
-  { id: "3", name: "Archive 03 — Red Cap / Gold Chains" },
-];
+const ARCHIVES = [
+  { id: "rod-tracy", name: "Rod & Tracy", subtitle: "Herndon Homes · Burgundy", image: "/money-bosses/targets/rod-tracy.jpg", color: "#782b3a", copy: "A tribute to Rod and Tracy, and the community of Herndon Homes. The original photograph is the inspiration for the burgundy Atlanta Archives garment." },
+  { id: "tony-tripp", name: "Tony Tripp", subtitle: "Dark Green", image: "/money-bosses/targets/tony-tripp.jpg", color: "#3a5949", copy: "The dark green Atlanta Archives garment pays tribute to Tony Tripp. A piece of the collection dedicated to preserving Atlanta's cultural memories." },
+  { id: "cal-pack", name: "Cal Pack", subtitle: "Navy", image: "/money-bosses/targets/cal-pack.jpg", color: "#334763", copy: "The navy Atlanta Archives garment pays tribute to Cal Pack. The photograph is part of the Money Bosses celebration of the people who came before us." },
+] as const;
 
-const DB_NAME = "money-bosses-atlanta-archives";
-const DB_STORE = "targets";
+type Archive = typeof ARCHIVES[number];
+type Target = { archive: Archive; descriptors: any[] };
+const STORY = "/zakhybuildsai/portfolio/story-of-atlanta";
 
-function openTargetDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, 1);
-    request.onupgradeneeded = () => {
-      const db = request.result;
-      if (!db.objectStoreNames.contains(DB_STORE)) db.createObjectStore(DB_STORE);
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
+let enginePromise: Promise<any> | undefined;
+function loadEngine(): Promise<any> {
+  if (window.cv?.ORB) return Promise.resolve(window.cv);
+  if (enginePromise) return enginePromise;
+  enginePromise = new Promise<any>((resolve, reject) => {
+    const start = Date.now();
+    const script = document.querySelector("script[data-mb-opencv]") || document.createElement("script");
+    const timer = window.setInterval(() => {
+      if (window.cv?.ORB) { window.clearInterval(timer); resolve(window.cv); }
+      else if (Date.now() - start > 20000) {
+        window.clearInterval(timer); reject(new Error("Scanner unavailable. You can still explore the archives below."));
+      }
+    }, 100);
+    if (!script.parentNode) {
+      (script as HTMLScriptElement).src = "https://docs.opencv.org/4.x/opencv.js";
+      (script as HTMLScriptElement).async = true;
+      script.setAttribute("data-mb-opencv", "1");
+      script.addEventListener("error", () => { window.clearInterval(timer); reject(new Error("Scanner unavailable. You can still explore the archives below.")); }, { once: true });
+      document.head.appendChild(script);
+    }
+  }).catch((error) => { enginePromise = undefined; throw error; });
+  return enginePromise;
 }
 
-async function saveTarget(id: string, value: string) {
-  const db = await openTargetDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(DB_STORE, "readwrite");
-    tx.objectStore(DB_STORE).put(value, id);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+async function loadArtwork(cv: any, archive: Archive): Promise<Target> {
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const i = new Image();
+    i.onload = () => resolve(i);
+    i.onerror = reject;
+    i.src = archive.image;
   });
-  db.close();
-}
-
-async function loadTargets(): Promise<Record<string,string>> {
-  const db = await openTargetDb();
-  const result: Record<string,string> = {};
-  await Promise.all(SLOTS.map((slot) => new Promise<void>((resolve) => {
-    const tx = db.transaction(DB_STORE, "readonly");
-    const req = tx.objectStore(DB_STORE).get(slot.id);
-    req.onsuccess = () => {
-      if (typeof req.result === "string" && req.result) result[slot.id] = req.result;
-      resolve();
-    };
-    req.onerror = () => resolve();
-  })));
-  db.close();
-  return result;
-}
-
-async function normalizeImageFile(file: File): Promise<string> {
-  const raw = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ""));
-    reader.onerror = () => reject(reader.error || new Error("Could not read image."));
-    reader.readAsDataURL(file);
-  });
-
-  if (!raw) throw new Error("Could not read image.");
-
+  const canvas = document.createElement("canvas");
+  const descriptors: any[] = [];
   try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const element = new Image();
-      element.onload = () => resolve(element);
-      element.onerror = () => reject(new Error("Could not decode image."));
-      element.src = raw;
-    });
-
-    const maxSide = 1600;
-    const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
-    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return raw;
-    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-
-    // JPEG is consistently supported by iPhone Safari and Android Chrome,
-    // and keeps the target small enough for mobile browser storage.
-    return canvas.toDataURL("image/jpeg", 0.9);
-  } catch {
-    // If the browser cannot transcode the selected format, keep the original.
-    return raw;
+    for (const side of [350, 550, 850]) {
+      const scale = Math.min(1, side / Math.max(img.naturalWidth, img.naturalHeight));
+      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      canvas.getContext("2d")!.drawImage(img, 0, 0, canvas.width, canvas.height);
+      const mat = cv.imread(canvas), gray = new cv.Mat(), mask = new cv.Mat();
+      const kp = new cv.KeyPointVector(), des = new cv.Mat(), orb = new cv.ORB(1500);
+      let retained = false;
+      try {
+        cv.cvtColor(mat, gray, cv.COLOR_RGBA2GRAY);
+        orb.detectAndCompute(gray, mask, kp, des);
+        if (!des.empty()) { descriptors.push(des); retained = true; }
+      } finally {
+        if (!retained) des.delete();
+        mat.delete(); gray.delete(); mask.delete(); kp.delete(); orb.delete();
+      }
+    }
+    if (!descriptors.length) throw new Error("No usable artwork features");
+    return { archive, descriptors };
+  } catch (e) {
+    descriptors.forEach(d => d.delete());
+    throw e;
   }
 }
+
+function rankFrame(cv: any, canvas: HTMLCanvasElement, targets: Target[]) {
+  const frame = cv.imread(canvas), gray = new cv.Mat(), mask = new cv.Mat();
+  const orb = new cv.ORB(1500), kp = new cv.KeyPointVector(), des = new cv.Mat();
+  try {
+    cv.cvtColor(frame, gray, cv.COLOR_RGBA2GRAY);
+    orb.detectAndCompute(gray, mask, kp, des);
+    if (des.empty() || des.rows < 2) return [];
+    const matcher = new cv.BFMatcher(cv.NORM_HAMMING, false);
+    try {
+      return targets.map(target => {
+        let best = 0;
+        for (const reference of target.descriptors) {
+          const matches = new cv.DMatchVectorVector();
+          let good = 0;
+          try {
+            matcher.knnMatch(reference, des, matches, 2);
+            for (let i = 0; i < matches.size(); i++) {
+              const pair = matches.get(i);
+              try {
+                if (pair.size() >= 2) {
+                  const a = pair.get(0), b = pair.get(1);
+                  if (a.distance < 0.72 * b.distance && a.distance < 72) good++;
+                }
+              } finally { pair.delete(); }
+            }
+            best = Math.max(best, good);
+          } finally { matches.delete(); }
+        }
+        return { archive: target.archive, good: best };
+      });
+    } finally { matcher.delete(); }
+  } finally { frame.delete(); gray.delete(); mask.delete(); kp.delete(); des.delete(); orb.delete(); }
+}
+
+const buttonStyle = { display: "inline-block", background: "#f3e8d4", color: "#15110e", border: 0, padding: "15px 22px", fontWeight: 800, fontSize: 14, textDecoration: "none", cursor: "pointer" } as const;
 
 export default function AtlantaArchiveScanner() {
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [engineReady, setEngineReady] = useState(false);
-  const [status, setStatus] = useState("Loading image scanner…");
-  const [targets, setTargets] = useState<Record<string,string>>({});
-  const [matched, setMatched] = useState<string | null>(null);
-  const [unlocked, setUnlocked] = useState(false);
-  const targetDescriptors = useRef<any[]>([]);
-  const cameraStream = useRef<MediaStream | null>(null);
-  const audioContext = useRef<AudioContext | null>(null);
-  const lastTriggered = useRef<string | null>(null);
-  const busy = useRef(false);
+  const video = useRef<HTMLVideoElement>(null);
+  const stream = useRef<MediaStream | null>(null);
+  const refs = useRef<Target[]>([]);
+  const mounted = useRef(false);
+  const cameraAttempt = useRef(0);
+  const last = useRef({ id: "", count: 0 });
+  const [cameraOn, setCameraOn] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [engine, setEngine] = useState<any>(null);
+  const [ready, setReady] = useState(0);
+  const [status, setStatus] = useState("Preparing the archive scanner…");
+  const [selection, setSelection] = useState<Archive | null>(null);
+  const [recognized, setRecognized] = useState(false);
 
-  useEffect(() => {
-    (async () => {
-      const saved = await loadTargets().catch(() => ({} as Record<string,string>));
-
-      // Migrate the first prototype's localStorage images into IndexedDB.
-      // iPhone Safari's small localStorage quota could hold two large photos
-      // but fail on the third one.
-      for (const s of SLOTS) {
-        const key = "mb-archive-target-" + s.id;
-        const legacy = localStorage.getItem(key);
-        if (legacy && !saved[s.id]) {
-          saved[s.id] = legacy;
-          try {
-            await saveTarget(s.id, legacy);
-            localStorage.removeItem(key);
-          } catch {
-            // Keep the in-memory target even if migration fails.
-          }
-        }
-      }
-      setTargets(saved);
-    })();
-
-    const load = () => new Promise<void>((resolve, reject) => {
-      if (window.cv?.ORB) return resolve();
-      const prior = document.querySelector("script[data-mb-opencv]") as HTMLScriptElement | null;
-      if (prior) {
-        const t = setInterval(() => {
-          if (window.cv?.ORB) { clearInterval(t); resolve(); }
-        }, 120);
-        setTimeout(() => { clearInterval(t); reject(new Error("Scanner engine timed out.")); }, 20000);
-        return;
-      }
-      const s = document.createElement("script");
-      s.src = "https://docs.opencv.org/4.x/opencv.js";
-      s.async = true;
-      s.setAttribute("data-mb-opencv","1");
-      s.onload = () => {
-        const t = setInterval(() => {
-          if (window.cv?.ORB) { clearInterval(t); resolve(); }
-        }, 120);
-        setTimeout(() => { clearInterval(t); reject(new Error("Scanner engine timed out.")); }, 20000);
-      };
-      s.onerror = () => reject(new Error("Could not load scanner engine."));
-      document.head.appendChild(s);
-    });
-
-    load().then(() => {
-      setEngineReady(true);
-      setStatus("Load the three exact artwork images once, then start the camera.");
-    }).catch((e) => setStatus(e.message));
-  }, []);
-
-  async function rebuildDescriptors(nextTargets: Record<string,string>) {
-    if (!window.cv?.ORB) return;
-    targetDescriptors.current.forEach((t) => t.des?.delete?.());
-    targetDescriptors.current = [];
-
-    const cv = window.cv;
-    const orb = new cv.ORB(1200);
-
-    for (const slot of SLOTS) {
-      const src = nextTargets[slot.id];
-      if (!src) continue;
-      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-        const i = new Image();
-        i.onload = () => resolve(i);
-        i.onerror = reject;
-        i.src = src;
-      });
-      const c = document.createElement("canvas");
-      const maxW = 720;
-      const scale = Math.min(1, maxW / img.width);
-      c.width = Math.round(img.width * scale);
-      c.height = Math.round(img.height * scale);
-      c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
-
-      const mat = cv.imread(c);
-      const gray = new cv.Mat();
-      cv.cvtColor(mat, gray, cv.COLOR_RGBA2GRAY);
-      const kp = new cv.KeyPointVector();
-      const des = new cv.Mat();
-      orb.detectAndCompute(gray, new cv.Mat(), kp, des);
-      targetDescriptors.current.push({ id: slot.id, name: slot.name, des });
-      mat.delete(); gray.delete(); kp.delete();
-    }
-    orb.delete();
+  function stopCamera() {
+    cameraAttempt.current++;
+    stream.current?.getTracks().forEach(t => t.stop());
+    stream.current = null;
+    if (video.current) video.current.srcObject = null;
+    last.current = { id: "", count: 0 };
+    setCameraOn(false);
+    setStarting(false);
   }
 
   useEffect(() => {
-    if (!engineReady) return;
-    rebuildDescriptors(targets).catch(() => {});
-  }, [engineReady, targets]);
-
-  async function onUpload(slotId: string, file?: File) {
-    if (!file) return;
-    setStatus("Loading Archive " + slotId + "…");
-
-    try {
-      const value = await normalizeImageFile(file);
-      setTargets((old) => ({ ...old, [slotId]: value }));
-
-      try {
-        await saveTarget(slotId, value);
-        localStorage.removeItem("mb-archive-target-" + slotId);
-        setStatus("Archive " + slotId + " loaded. You can scan it now.");
-      } catch (error) {
-        console.error(error);
-        setStatus("Archive " + slotId + " is loaded for this session. Keep this page open and scan it now.");
-      }
-    } catch (error) {
-      console.error(error);
-      setStatus("That image could not be read. Try choosing it again.");
-    }
-  }
-
-  async function startCamera() {
-    const video = videoRef.current;
-    if (!video) return;
-
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setStatus("This browser cannot use the camera. Open this page in Safari on iPhone or Chrome on Android.");
-      return;
-    }
-
-    cameraStream.current?.getTracks().forEach((track) => track.stop());
-    cameraStream.current = null;
-
-    try {
-      let stream: MediaStream;
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: { ideal: "environment" },
-            width: { ideal: 1280 },
-            height: { ideal: 720 }
-          },
-          audio: false
-        });
-      } catch {
-        // Some Android devices reject facingMode constraints. Fall back to
-        // any available camera instead of failing the scanner.
-        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-      }
-
-      cameraStream.current = stream;
-
-      try {
-        const Ctx = window.AudioContext || (window as any).webkitAudioContext;
-        if (Ctx && !audioContext.current) audioContext.current = new Ctx();
-        await audioContext.current?.resume?.();
-      } catch {}
-
-      video.setAttribute("playsinline", "true");
-      video.setAttribute("webkit-playsinline", "true");
-      video.muted = true;
-      video.autoplay = true;
-      video.srcObject = stream;
-      await video.play();
-      setStatus("Scanning… keep the full garment image inside the frame.");
-    } catch (error: any) {
-      console.error(error);
-      if (error?.name === "NotAllowedError") {
-        setStatus("Camera permission is off. Allow camera access for this site, then tap START IMAGE SCANNER again.");
-      } else {
-        setStatus("The camera could not start. Use Safari on iPhone or Chrome on Android and try again.");
-      }
-    }
-  }
-
-  useEffect(() => {
+    let cancelled = false;
+    mounted.current = true;
+    loadEngine().then(async cv => {
+      const loaded = await Promise.all(ARCHIVES.map(a => loadArtwork(cv, a).catch(() => null)));
+      const valid = loaded.filter((t): t is Target => t !== null);
+      if (cancelled) { valid.forEach(t => t.descriptors.forEach(d => d.delete())); return; }
+      refs.current = valid;
+      setEngine(cv);
+      setReady(valid.length);
+      setStatus(valid.length === ARCHIVES.length ? "Point your camera at the artwork on your garment." : "Image recognition is not available yet. Explore the archives below.");
+    }).catch(e => { if (!cancelled) setStatus(e.message); });
     return () => {
-      cameraStream.current?.getTracks().forEach((track) => track.stop());
-      targetDescriptors.current.forEach((target) => target.des?.delete?.());
+      cancelled = true;
+      mounted.current = false;
+      cameraAttempt.current++;
+      stream.current?.getTracks().forEach(t => t.stop());
+      stream.current = null;
+      refs.current.forEach(t => t.descriptors.forEach(d => d.delete()));
+      refs.current = [];
     };
   }, []);
 
-  useEffect(() => {
-    if (!engineReady) return;
-    const timer = setInterval(() => {
-      const video = videoRef.current;
-      const canvas = canvasRef.current;
-      if (!video || !canvas || video.readyState < 2 || busy.current || !targetDescriptors.current.length) return;
-      busy.current = true;
-
-      try {
-        const cv = window.cv;
-        const w = 520;
-        const ratio = video.videoWidth ? video.videoHeight / video.videoWidth : 0.75;
-        canvas.width = w;
-        canvas.height = Math.max(320, Math.round(w * ratio));
-        canvas.getContext("2d")!.drawImage(video, 0, 0, canvas.width, canvas.height);
-
-        const frame = cv.imread(canvas);
-        const gray = new cv.Mat();
-        cv.cvtColor(frame, gray, cv.COLOR_RGBA2GRAY);
-        const orb = new cv.ORB(1000);
-        const kp = new cv.KeyPointVector();
-        const des = new cv.Mat();
-        orb.detectAndCompute(gray, new cv.Mat(), kp, des);
-
-        let best: any = null;
-        if (!des.empty()) {
-          for (const t of targetDescriptors.current) {
-            if (!t.des || t.des.empty()) continue;
-            const matcher = new cv.BFMatcher(cv.NORM_HAMMING, false);
-            const matches = new cv.DMatchVectorVector();
-            matcher.knnMatch(t.des, des, matches, 2);
-            let good = 0;
-            for (let i = 0; i < matches.size(); i++) {
-              const mv = matches.get(i);
-              if (mv.size() >= 2) {
-                const m = mv.get(0), n = mv.get(1);
-                if (m.distance < 0.72 * n.distance && m.distance < 72) good++;
-              }
-              mv.delete();
-            }
-            matches.delete();
-            matcher.delete();
-            if (!best || good > best.good) best = { ...t, good };
-          }
-        }
-
-        if (best?.good >= 16) {
-          setMatched(best.id);
-          setStatus("Recognized: " + best.name);
-
-          if (lastTriggered.current !== best.id) {
-            lastTriggered.current = best.id;
-            setUnlocked(true);
-
-            try {
-              const ctx = audioContext.current;
-              if (ctx) {
-                const osc = ctx.createOscillator();
-                const gain = ctx.createGain();
-                osc.type = "sine";
-                osc.frequency.setValueAtTime(520, ctx.currentTime);
-                osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.22);
-                gain.gain.setValueAtTime(0.0001, ctx.currentTime);
-                gain.gain.exponentialRampToValueAtTime(0.22, ctx.currentTime + 0.02);
-                gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.28);
-                osc.connect(gain).connect(ctx.destination);
-                osc.start();
-                osc.stop(ctx.currentTime + 0.3);
-              }
-            } catch {}
-
-            window.setTimeout(() => setUnlocked(false), 2200);
-          }
-        } else if (best?.good >= 8) {
-          setMatched(null);
-          setStatus("Almost there… move closer and hold steady.");
-        } else {
-          setMatched(null);
-          if (lastTriggered.current) lastTriggered.current = null;
-          setStatus("Scanning… point at the full printed image.");
-        }
-
-        frame.delete(); gray.delete(); kp.delete(); des.delete(); orb.delete();
-      } catch (e) {
-        console.error(e);
-      } finally {
-        busy.current = false;
+  async function startCamera() {
+    if (ready !== ARCHIVES.length || starting || cameraOn) return;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setStatus("Camera unavailable. Try Safari or Chrome, or choose an archive below."); return;
+    }
+    const attempt = ++cameraAttempt.current;
+    setStarting(true); setSelection(null); setRecognized(false);
+    let next: MediaStream | undefined;
+    try {
+      try { next = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 } }, audio: false }); }
+      catch (e: any) {
+        if (e?.name === "NotAllowedError") throw e;
+        next = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
       }
-    }, 700);
+      if (!mounted.current || attempt !== cameraAttempt.current || !video.current) { next.getTracks().forEach(t => t.stop()); return; }
+      stream.current = next;
+      video.current.srcObject = next;
+      await video.current.play();
+      if (!mounted.current || attempt !== cameraAttempt.current) { next.getTracks().forEach(t => t.stop()); return; }
+      setCameraOn(true); setStatus("Move close enough for the printed photo to fill the guide. Hold steady.");
+    } catch {
+      next?.getTracks().forEach(t => t.stop());
+      if (mounted.current && attempt === cameraAttempt.current) {
+        stopCamera(); setStatus("Camera could not start. Allow camera access, or choose a story below.");
+      }
+    } finally { if (mounted.current && attempt === cameraAttempt.current) setStarting(false); }
+  }
 
-    return () => clearInterval(timer);
-  }, [engineReady]);
+  useEffect(() => {
+    if (!engine || !cameraOn) return;
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const timer = window.setInterval(() => {
+      const v = video.current;
+      if (!v || v.readyState < 2 || !v.videoWidth) return;
+      try {
+        const results = new Map<string, { archive: Archive; good: number }>();
+        // Check the whole frame and two centered regions at usable resolution.
+        // A near match never bypasses the margin or consecutive-frame guards.
+        for (const fraction of [1, .7, .5]) {
+          const w = Math.round(v.videoWidth * fraction), h = Math.round(v.videoHeight * fraction);
+          const x = Math.round((v.videoWidth - w) / 2), y = Math.round((v.videoHeight - h) / 2);
+          canvas.width = 640;
+          canvas.height = Math.max(1, Math.round(640 * h / w));
+          ctx.drawImage(v, x, y, w, h, 0, 0, canvas.width, canvas.height);
+          for (const candidate of rankFrame(engine, canvas, refs.current)) {
+            if (candidate.good > (results.get(candidate.archive.id)?.good ?? -1)) results.set(candidate.archive.id, candidate);
+          }
+        }
+        const ranked = [...results.values()].sort((a,b) => b.good - a.good);
+        const best = ranked[0], second = ranked[1]?.good ?? 0;
+        if (!best || best.good < 20 || best.good < second * 1.35 || best.good - second < 6) {
+          last.current = { id: "", count: 0 };
+          return;
+        }
+        last.current = { id: best.archive.id, count: last.current.id === best.archive.id ? last.current.count + 1 : 1 };
+        if (last.current.count >= 2) {
+          stopCamera(); setSelection(best.archive); setRecognized(true); setStatus("Archive unlocked.");
+        }
+      } catch { stopCamera(); setStatus("Scanner stopped. You can still choose an archive below."); }
+    }, 1100);
+    return () => window.clearInterval(timer);
+  }, [engine, cameraOn]);
 
-  const matchedSlot = SLOTS.find((s) => s.id === matched);
+  function openStory(archive: Archive) { stopCamera(); setSelection(archive); setRecognized(false); }
 
   return (
-    <main style={{ minHeight:"100vh", background:"#090909", color:"#f4eee2", padding:"20px", fontFamily:"Arial, sans-serif" }}>
-      <div style={{ maxWidth:760, margin:"0 auto" }}>
-        <header style={{ textAlign:"center", marginBottom:18 }}>
-          <div style={{ fontWeight:900, fontSize:34, letterSpacing:1 }}>MONEY BOSSES</div>
-          <div style={{ fontSize:13, letterSpacing:5, opacity:.72 }}>ATLANTA ARCHIVES</div>
+    <main style={{ minHeight: "100vh", background: "#11100e", color: "#f3e8d4", fontFamily: "Arial, sans-serif", padding: "30px 18px 60px" }}>
+      <div style={{ maxWidth: 680, margin: "auto" }}>
+        <header style={{ textAlign: "center", padding: "22px 0 30px" }}>
+          <img src="/money-bosses/official-wordmark.png" alt="Money Bosses" style={{ width: "min(82%, 300px)", height: "auto", display: "block", margin: "0 auto 24px" }} />
+          <h1 style={{ fontSize: "clamp(38px, 8vw, 68px)", lineHeight: .95, margin: "16px 0", letterSpacing: -2 }}>WEAR THE<br/>STORY.</h1>
+          <p style={{ letterSpacing: 2, fontSize: 12 }}>ATLANTA ARCHIVES · A TRIBUTE TO OUR OGs</p>
         </header>
-
-        <section style={{ background:"#151515", border:"1px solid #3a342d", borderRadius:16, padding:14, marginBottom:16 }}>
-          <div style={{ fontWeight:800, marginBottom:6 }}>TEST SETUP — ONE TIME ON THIS PHONE</div>
-          <div style={{ fontSize:13, opacity:.72, marginBottom:12 }}>Works on iPhone Safari and Android Chrome. Load the same three exact images you sent the manufacturer. They stay saved on this device.</div>
-          <div style={{ display:"grid", gap:10 }}>
-            {SLOTS.map((slot) => (
-              <label key={slot.id} style={{ display:"flex", gap:10, alignItems:"center", background:"#0f0f0f", borderRadius:12, padding:10, border:"1px solid #2b2b2b" }}>
-                {targets[slot.id] ? <img src={targets[slot.id]} style={{ width:58, height:72, objectFit:"cover", borderRadius:7 }} /> : <div style={{ width:58, height:72, borderRadius:7, background:"#252525" }} />}
-                <div style={{ flex:1 }}>
-                  <div style={{ fontWeight:700, fontSize:14 }}>{slot.name}</div>
-                  <div style={{ fontSize:12, opacity:.6 }}>{targets[slot.id] ? "Loaded" : "Tap to load image"}</div>
-                </div>
-                <input type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/*" onChange={(e) => onUpload(slot.id, e.target.files?.[0])} style={{ maxWidth:115 }} />
-              </label>
-            ))}
+        <section aria-label="Garment scanner" style={{ border: "1px solid #4a433a", padding: 20 }}>
+          <h2 style={{ marginTop: 0, fontSize: 24 }}>Unlock the archive</h2>
+          <p>Scan the photograph on your Money Bosses garment. No app download required.</p>
+          <div style={{ position: "relative", background: "#211e19", display: cameraOn || starting ? "block" : "none" }}>
+            <video ref={video} muted playsInline style={{ width: "100%", display: "block", maxHeight: 440, objectFit: "contain" }} />
+            <div aria-hidden="true" style={{ position: "absolute", inset: "10%", border: "2px solid #f3e8d4", pointerEvents: "none" }} />
           </div>
+          {cameraOn || starting ? <button style={buttonStyle} onClick={stopCamera}>STOP CAMERA</button> : <button style={{ ...buttonStyle, opacity: ready === ARCHIVES.length ? 1 : .5 }} onClick={startCamera} disabled={ready !== ARCHIVES.length}>SCAN GARMENT</button>}
+          <p role="status" style={{ fontSize: 14, lineHeight: 1.5 }}>{status}</p>
+          <p style={{ fontSize: 12, color: "#c7b9a8" }}>Recognition runs on your device. Camera images are not sent to an AI service.</p>
         </section>
 
-        {unlocked && matchedSlot && (
-          <div style={{
-            position:"fixed", inset:0, zIndex:9999, display:"flex", alignItems:"center", justifyContent:"center",
-            background:"rgba(0,0,0,.92)", color:"#f4eee2", textAlign:"center", padding:24
-          }}>
-            <div>
-              <div style={{ fontSize:13, letterSpacing:5, opacity:.7, marginBottom:12 }}>MONEY BOSSES</div>
-              <div style={{ fontSize:38, fontWeight:900, lineHeight:1 }}>ARCHIVE UNLOCKED</div>
-              <div style={{ marginTop:14, fontSize:18, fontWeight:700 }}>{matchedSlot.name}</div>
-            </div>
+        {selection && <section aria-live="polite" style={{ marginTop: 24, borderTop: "4px solid " + selection.color, padding: 20, background: "#25211c" }}>
+          <div style={{ letterSpacing: 2, fontSize: 12, color: "#e0c69c" }}>{recognized ? "ARCHIVE UNLOCKED" : "ATLANTA ARCHIVES"}</div>
+          <h2 style={{ fontSize: 36, margin: "12px 0 5px" }}>{selection.name}</h2>
+          <p style={{ fontSize: 14 }}>{selection.subtitle}</p>
+          <img src={selection.image} alt={selection.name + " archival photograph"} style={{ display: "block", width: "100%", maxHeight: 540, objectFit: "contain", background: "#11100e", margin: "18px 0" }} />
+          <p style={{ lineHeight: 1.6 }}>{selection.copy}</p>
+          <a style={buttonStyle} href={STORY}>EXPLORE THE STORY OF ATLANTA</a>
+          <button style={{ ...buttonStyle, background: "transparent", color: "#f3e8d4", marginTop: 12 }} onClick={() => { setSelection(null); setRecognized(false); }}>BACK TO ARCHIVES</button>
+        </section>}
+
+        <section aria-label="Browse the collection" style={{ marginTop: 32 }}>
+          <h2 style={{ fontSize: 22 }}>The collection</h2>
+          <p style={{ fontSize: 14 }}>No garment yet? Discover the stories.</p>
+          <div style={{ display: "grid", gap: 10 }}>
+            {ARCHIVES.map(archive => <button key={archive.id} onClick={() => openStory(archive)} style={{ background: "#201d18", color: "#f3e8d4", border: "1px solid #4a433a", borderLeft: "5px solid " + archive.color, padding: "18px 16px", textAlign: "left", cursor: "pointer" }}>
+              <span style={{ display: "block", fontSize: 20, fontWeight: 800 }}>{archive.name} ↗</span>
+              <span style={{ display: "block", fontSize: 13, marginTop: 6 }}>{archive.subtitle}</span>
+            </button>)}
           </div>
-        )}
-
-        <section style={{ position:"relative", overflow:"hidden", borderRadius:18, border:"1px solid #51483d", background:"#111" }}>
-          <video ref={videoRef} muted playsInline style={{ width:"100%", minHeight:320, display:"block", objectFit:"cover", background:"#111" }} />
-          <canvas ref={canvasRef} style={{ display:"none" }} />
-          <div style={{ position:"absolute", inset:"12%", border:"2px solid rgba(244,238,226,.7)", borderRadius:16, pointerEvents:"none" }} />
-          {matchedSlot && (
-            <div style={{ position:"absolute", left:14, right:14, bottom:14, background:"rgba(0,0,0,.88)", border:"1px solid #8e754f", borderRadius:12, padding:14 }}>
-              <div style={{ fontWeight:900, fontSize:19 }}>{matchedSlot.name}</div>
-              <div style={{ fontSize:13, opacity:.78, marginTop:5 }}>IMAGE RECOGNIZED — this is where music, Grok video, interviews, or the archive story will launch.</div>
-            </div>
-          )}
         </section>
-
-        <button onClick={startCamera} disabled={!engineReady || Object.keys(targets).length < 1}
-          style={{ width:"100%", marginTop:14, padding:"16px", borderRadius:12, border:0, fontWeight:900, fontSize:16, background:"#f4eee2", color:"#111" }}>
-          {engineReady ? "START IMAGE SCANNER" : "LOADING SCANNER…"}
-        </button>
-
-        <p style={{ textAlign:"center", minHeight:48, opacity:.8, lineHeight:1.45 }}>{status}</p>
-
-        <a href="/zakhybuildsai/portfolio/story-of-atlanta"
-          style={{ display:"block", textAlign:"center", color:"#f4eee2", fontWeight:700, padding:"12px", border:"1px solid #3a342d", borderRadius:12, textDecoration:"none" }}>
-          OPEN STORY OF ATLANTA — BACKUP
-        </a>
+        <section aria-label="Culture Club" style={{ marginTop: 32, border: "1px solid #4a433a", padding: 20 }}>
+          <div style={{ letterSpacing: 2, fontSize: 12, color: "#e0c69c" }}>MONEY BOSSES / CULTURE CLUB</div>
+          <h2 style={{ fontSize: 26 }}>THE BRAND YOU WEAR.<br/>THE WORLD YOU BELONG TO.</h2>
+          <p>Discover stories, private updates and early collection previews. Email signup is separate from verified premium membership.</p>
+          <a style={buttonStyle} href="https://moneybossesatl.com/#culture-club">EXPLORE CULTURE CLUB ↗</a>
+        </section>
+        <footer style={{ marginTop: 32, textAlign: "center", fontSize: 13 }}>
+          <a href="https://moneybossesatl.com" style={{ color: "#f3e8d4" }}>Visit Money Bosses</a>
+        </footer>
       </div>
     </main>
   );
