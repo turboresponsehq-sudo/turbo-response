@@ -59,8 +59,9 @@ CREATE TABLE money_bosses.crm_sync_queue (
 -- This is not exposed to any public route. Repeated approval cannot issue a second card.
 CREATE FUNCTION money_bosses.issue_one(p_customer_gid text, p_admin_id integer)
 RETURNS uuid LANGUAGE plpgsql AS $$
-DECLARE customer money_bosses.customers%ROWTYPE;
-DECLARE member money_bosses.memberships%ROWTYPE;
+DECLARE
+  customer money_bosses.customers%ROWTYPE;
+  member money_bosses.memberships%ROWTYPE;
 BEGIN
   IF p_admin_id IS NULL OR p_admin_id <= 0 THEN RAISE EXCEPTION 'Authenticated admin required'; END IF;
   SELECT * INTO customer FROM money_bosses.customers WHERE shopify_customer_gid = p_customer_gid FOR UPDATE;
